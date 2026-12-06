@@ -15,27 +15,34 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 
-// ---- Färger ----
-internal val Bg = Color(0xFF090B10)
-internal val SideBg = Color(0xFF0E1118)
-internal val Surface1 = Color(0xFF141924)
-internal val CardBg = Color(0xFF1B2130)
-internal val Accent = Color(0xFFFFB648) // "glimt" – varmt guld
-internal val AccentDeep = Color(0xFFFF8A3D)
-internal val OnAccent = Color(0xFF1C1205)
-internal val Muted = Color(0xFF8E97A9)
-internal val TextBright = Color(0xFFEEF1F6)
-internal val Good = Color(0xFF4ADE80)
-internal val Bad = Color(0xFFFF6B7A)
+// ---- Färger: Material 3, mörkt tema (samma ton som Hemmet-panelen) ----
+internal val Bg = Color(0xFF110F14)            // surface dim
+internal val SideBg = Color(0xFF141218)        // surface
+internal val Surface1 = Color(0xFF1D1B20)      // surface container low – kort
+internal val CardBg = Color(0xFF2B2930)        // surface container high – markerat/tonalt
+internal val Accent = Color(0xFFD0BCFF)        // primary – lavendel
+internal val AccentDeep = Color(0xFFD0BCFF)
+internal val OnAccent = Color(0xFF381E72)      // on primary
+internal val PrimaryContainer = Color(0xFF4F378B)
+internal val SecondaryContainer = Color(0xFF4A4458)
+internal val OnSecondaryContainer = Color(0xFFE8DEF8)
+internal val Tertiary = Color(0xFFEFB8C8)      // rosa, som valda fliken i panelens meny
+internal val TertiaryContainer = Color(0xFF633B48)
+internal val OutlineVariant = Color(0xFF49454F)
+internal val Muted = Color(0xFFB4ADBE)         // on surface variant (lite dämpad för TV)
+internal val TextBright = Color(0xFFE6E0E9)    // on surface
+internal val Good = Color(0xFF7ED6C3)          // turkos, som "Bra" i panelen
+internal val Bad = Color(0xFFF2B8B5)           // error
 
-internal val AccentBrush = Brush.horizontalGradient(listOf(Accent, AccentDeep))
+/** M3 använder hela färger, inga övertoningar. */
+internal val AccentBrush = Brush.horizontalGradient(listOf(Accent, Accent))
 
-/** Outfit – en modern geometrisk sans-serif (SIL Open Font License). */
-internal val Outfit = FontFamily(
-    Font(R.font.outfit_regular, FontWeight.Normal),
-    Font(R.font.outfit_medium, FontWeight.Medium),
-    Font(R.font.outfit_semibold, FontWeight.SemiBold),
-    Font(R.font.outfit_bold, FontWeight.Bold),
+/** Google Sans (SIL Open Font License) – samma typsnittsfamilj som Material 3 på Android. */
+internal val AppFont = FontFamily(
+    Font(R.font.googlesans_regular, FontWeight.Normal),
+    Font(R.font.googlesans_medium, FontWeight.Medium),
+    Font(R.font.googlesans_semibold, FontWeight.SemiBold),
+    Font(R.font.googlesans_bold, FontWeight.Bold),
 )
 
 private fun Typography.withFont(f: FontFamily): Typography {
@@ -74,7 +81,7 @@ private fun GlimtMaterial(content: @Composable () -> Unit) {
             surface = Surface1,
             onSurface = TextBright,
         ),
-        typography = Typography().withFont(Outfit),
+        typography = Typography().withFont(AppFont),
         content = content,
     )
 }

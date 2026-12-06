@@ -217,11 +217,19 @@ private fun App(prefs: Prefs) {
         Modifier
             .fillMaxSize()
             .background(Bg)
+            // Mjuka lila och rosa ljusfläckar i bakgrunden, som i panelen
             .background(
                 Brush.radialGradient(
-                    listOf(Accent.copy(alpha = 0.07f), Color.Transparent),
+                    listOf(PrimaryContainer.copy(alpha = 0.35f), Color.Transparent),
                     center = androidx.compose.ui.geometry.Offset(0f, 0f),
-                    radius = 1600f,
+                    radius = 1500f,
+                )
+            )
+            .background(
+                Brush.radialGradient(
+                    listOf(TertiaryContainer.copy(alpha = 0.30f), Color.Transparent),
+                    center = androidx.compose.ui.geometry.Offset(2600f, 1500f),
+                    radius = 1400f,
                 )
             )
     ) {
@@ -347,7 +355,7 @@ private fun TopBar(
             Box(
                 Modifier
                     .size(46.dp)
-                    .background(if (focused) Color.White else if (settingsSelected) Color.White.copy(alpha = 0.12f) else Color.Transparent),
+                    .background(if (focused) Color.White else if (settingsSelected) TertiaryContainer else Color.Transparent),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -365,34 +373,30 @@ private fun TopBar(
     }
 }
 
+/** Flik i toppmenyn. Vald flik får en rosa tonal pill, som i panelens bottenmeny. */
 @Composable
 private fun TopTab(label: String, selected: Boolean, onClick: () -> Unit) {
     FocusBox(onClick = onClick, shape = RoundedCornerShape(50), scale = 1.05f, glow = false) { focused ->
-        Column(
-            Modifier
-                .then(if (focused) Modifier.background(Color.White) else Modifier)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                label,
-                color = when {
-                    focused -> OnAccent
-                    selected -> Color.White
-                    else -> Muted
-                },
-                fontSize = 18.sp,
-                fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-            )
-            Spacer(Modifier.height(4.dp))
-            Box(
-                Modifier
-                    .width(22.dp)
-                    .height(3.dp)
-                    .background(if (selected && !focused) Accent else Color.Transparent, RoundedCornerShape(2.dp))
-            )
-        }
+        Text(
+            label,
+            color = when {
+                focused -> OnAccent
+                selected -> Color(0xFFFFD8E4) // on tertiary container
+                else -> Muted
+            },
+            fontSize = 18.sp,
+            fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier
+                .background(
+                    when {
+                        focused -> Color.White
+                        selected -> TertiaryContainer
+                        else -> Color.Transparent
+                    }
+                )
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+        )
     }
 }
 

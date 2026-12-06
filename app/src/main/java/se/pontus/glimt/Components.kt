@@ -73,7 +73,7 @@ internal fun displayTitle(raw: String): String = runCatching { Subtitles.clean(r
 internal fun FocusBox(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(14.dp),
+    shape: Shape = RoundedCornerShape(20.dp),
     scale: Float = 1.06f,
     glow: Boolean = true,
     onLongClick: (() -> Unit)? = null,
@@ -126,14 +126,17 @@ internal fun PillButton(
     onClick: () -> Unit,
 ) {
     FocusBox(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(50), scale = 1.07f, glow = primary) { focused ->
-        val fg = if (focused || primary) OnAccent else Color.White
+        val fg = when {
+            focused || primary -> OnAccent
+            else -> OnSecondaryContainer
+        }
         Row(
             Modifier
                 .then(
                     when {
                         focused -> Modifier.background(Color.White)
                         primary -> Modifier.background(AccentBrush)
-                        else -> Modifier.background(Color.White.copy(alpha = 0.12f))
+                        else -> Modifier.background(SecondaryContainer)
                     }
                 )
                 .padding(start = if (icon != null) 20.dp else 26.dp, end = 26.dp, top = 12.dp, bottom = 12.dp),
@@ -214,7 +217,7 @@ internal fun GlimtTextField(
                 onValueChange = onValueChange,
                 singleLine = true,
                 cursorBrush = SolidColor(Accent),
-                textStyle = TextStyle(color = Color.White, fontSize = 17.sp, fontFamily = Outfit),
+                textStyle = TextStyle(color = Color.White, fontSize = 17.sp, fontFamily = AppFont),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = {
                     keyboard?.hide()

@@ -706,7 +706,7 @@ class PlayerActivity : ComponentActivity() {
                     Spacer(Modifier.weight(1f))
                     Column(horizontalAlignment = Alignment.End) {
                         Row {
-                            if (!liveMode) RoundButton(onClick = { showSubtitleMenu() }) { c -> Ic(Icons.Rounded.Subtitles, c) }
+                            RoundButton(onClick = { showSubtitleMenu() }) { c -> Ic(Icons.Rounded.Subtitles, c) }
                             RoundButton(onClick = { showAudioMenu() }) { c -> Ic(Icons.Rounded.Audiotrack, c) }
                         }
                         if (duration > 0) {
@@ -1021,34 +1021,49 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Undertextmenyn visas alltid, även när inga undertexter hämtats: Av, filmens egna
+     * (inbyggda) undertextspår, sök online, synk och de hittade undertexterna.
+     */
     private fun showSubtitleMenu() {
-        if (results.isEmpty()) {
-            startSearch(auto = false)
-            return
+        val textDisabled = C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes
+        val off = cues.isEmpty() && (textDisabled || player.currentTracks.groups.none { it.type == C.TRACK_TYPE_TEXT && it.isSelected })
+        val options = ArrayList<Pair<String, () -> Unit>>()
+        options += ((if (off) "✓ " else "") + "Av") to {
+            setSubtitle(null)
+            activeIndex = -1
+            Store.setSeriesSubsOff(entry, true) // av för resten av serien
         }
-        val items = ArrayList<String>()
-        items += if (activeIndex == -1) "✓ Av" else "Av"
-        items += "Sök igen"
-        if (cues.isNotEmpty()) items += "Justera synk (nu ${offsetLabel()})"
-        results.forEachIndexed { i, r -> items += (if (i == activeIndex) "✓ " else "") + r.label }
-
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Undertext (${langName()}) – ${query.title}")
-            .setItems(items.toTypedArray()) { _, which ->
-                when (which) {
-                    0 -> {
-                        setSubtitle(null)
-                        activeIndex = -1
-                        Store.setSeriesSubsOff(entry, true) // av för resten av serien
-                    }
-                    1 -> {
-                        results = emptyList()
-                        startSearch(auto = false)
-                    }
-                    2 -> if (cues.isNotEmpty()) syncMode = true else applyResult(0)
-                    else -> applyResult(which - if (cues.isNotEmpty()) 3 else 2)
+        // Inbyggda undertextspår från leverantören
+        player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.forEach { g ->
+            for (i in 0 until g.length) {
+                if (!g.isTrackSupported(i)) continue
+                val f = g.getTrackFormat(i)
+                val lang = f.language?.let { Locale(it).getDisplayLanguage(Locale("sv")).ifBlank { it } } ?: "Okänt språk"
+                val selected = cues.isEmpty() && !textDisabled && g.isTrackSelected(i)
+                options += ((if (selected) "✓ " else "") + "Inbyggd: " + (f.label?.let { "$it – " } ?: "") + lang) to {
+                    cues = emptyList()
+                    activeIndex = -1
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                        .build()
+                    Store.setSeriesSubsOff(entry, false)
                 }
             }
+        }
+        if (!liveMode) {
+            options += (if (results.isEmpty()) "Sök ${langName()} undertext online" else "Sök igen online") to {
+                results = emptyList()
+                startSearch(auto = false)
+            }
+            if (cues.isNotEmpty()) options += "Justera synk (nu ${offsetLabel()})" to { syncMode = true }
+            results.forEachIndexed { i, r -> options += ((if (i == activeIndex && cues.isNotEmpty()) "✓ " else "") + r.label) to { applyResult(i) } }
+        }
+
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Undertext – ${if (liveMode) title else query.title}")
+            .setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }
             .show()
     }
 

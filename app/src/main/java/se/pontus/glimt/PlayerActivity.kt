@@ -150,6 +150,10 @@ class PlayerActivity : ComponentActivity() {
     private var countdownCancelledFor by mutableStateOf<String?>(null)
     private var countdownLeft by mutableStateOf(10)
 
+    // ---- Liten tidslinje när man spolar med menyn dold ----
+    private var seekHudAt by mutableLongStateOf(0L)
+    private var seekHud by mutableStateOf(false)
+
     // ---- Live-TV ----
     private val isLive get() = ::entry.isInitialized && entry.kind == Kind.LIVE
     private var liveMode by mutableStateOf(false)
@@ -525,6 +529,12 @@ class PlayerActivity : ComponentActivity() {
         }
 
         val segment = activeSegment()
+        LaunchedEffect(seekHudAt) {
+            if (seekHudAt == 0L) return@LaunchedEffect
+            seekHud = true
+            delay(2000)
+            seekHud = false
+        }
         val countdown = countdownActive()
         // Räkna ner 10 sekunder och starta sedan nästa avsnitt
         LaunchedEffect(countdown, currentUrl) {
@@ -572,8 +582,9 @@ class PlayerActivity : ComponentActivity() {
                         liveMode && ev.key == Key.DirectionUp -> { nextEpisode()?.let { loadEntry(it, resume = false) }; true }
                         liveMode && ev.key == Key.DirectionDown -> { previousEpisode()?.let { loadEntry(it, resume = false) }; true }
                         liveMode && (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight) -> { overlay = true; true }
-                        ev.key == Key.DirectionLeft -> { scrub(-1, ev.nativeKeyEvent.repeatCount); overlay = true; true }
-                        ev.key == Key.DirectionRight -> { scrub(1, ev.nativeKeyEvent.repeatCount); overlay = true; true }
+                        // Spola utan att menyn kommer upp – bara en liten tidslinje visas en stund
+                        ev.key == Key.DirectionLeft -> { scrub(-1, ev.nativeKeyEvent.repeatCount); seekHudAt = System.currentTimeMillis(); true }
+                        ev.key == Key.DirectionRight -> { scrub(1, ev.nativeKeyEvent.repeatCount); seekHudAt = System.currentTimeMillis(); true }
                         ev.key == Key.DirectionUp || ev.key == Key.DirectionDown -> { overlay = true; true }
                         else -> false
                     }
@@ -633,6 +644,7 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             if (overlay && !syncMode) Controls(playFocus)
+            if (!overlay && !syncMode && !liveMode && seekHud) SeekHud(Modifier.align(Alignment.BottomCenter))
             if (countdown) {
                 NextEpisodeCard(Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = if (overlay) 210.dp else 60.dp))
             } else if (segment != null) {
@@ -809,6 +821,41 @@ class PlayerActivity : ComponentActivity() {
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                     )
                 }
+            }
+        }
+    }
+
+    /** Diskret tidslinje längst ner medan man spolar med menyn dold. */
+    @Composable
+    private fun SeekHud(modifier: Modifier) {
+        val shown = scrubTarget ?: position
+        val fraction = if (duration > 0) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        Column(
+            modifier
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
+                .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 32.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val target = scrubTarget
+                Text(fmt(shown), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                if (target != null) {
+                    val diff = (target - position) / 1000
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        (if (diff >= 0) "+" else "−") + fmt(kotlin.math.abs(diff) * 1000),
+                        color = OnAccent,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.background(Accent, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (duration > 0) Text("−" + fmt(duration - shown), color = TextBright, fontSize = 16.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.fillMaxWidth().height(5.dp).background(Color.White.copy(alpha = 0.3f), RoundedCornerShape(3.dp))) {
+                Box(Modifier.fillMaxWidth(fraction).height(5.dp).background(Accent, RoundedCornerShape(3.dp)))
             }
         }
     }

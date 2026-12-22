@@ -77,6 +77,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -182,7 +183,17 @@ private fun App(prefs: Prefs) {
     // ---- Uppdatering från GitHub ----
     var update by remember { mutableStateOf<Updater.Release?>(null) }
     var updateStatus by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { update = runCatching { Updater.check() }.getOrNull() }
+    // TV:n låter appen ligga kvar i minnet, så "starta appen" är oftast bara en återupptagning.
+    // Kolla därför efter uppdatering varje gång appen visas, och var 30:e minut medan den är öppen.
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                runCatching { Updater.check() }.onSuccess { if (it != null) update = it }
+                kotlinx.coroutines.delay(30 * 60 * 1000L)
+            }
+        }
+    }
     val startUpdate: () -> Unit = {
         val release = update
         if (release != null && updateStatus == null) {

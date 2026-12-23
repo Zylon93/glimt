@@ -192,6 +192,9 @@ object Tmdb {
         val trailerKey: String?,
         /** Rekommenderade titlar (titel, år) att matcha mot biblioteket. */
         val recommendations: List<Pair<String, Int>>,
+        /** Bilder i hög upplösning från TMDB. */
+        val poster: String? = null,
+        val backdrop: String? = null,
     )
 
     private val extrasCache = HashMap<String, Extras>()
@@ -238,7 +241,9 @@ object Tmdb {
                     if (t.isNotBlank()) recs += t to (d.take(4).toIntOrNull() ?: 0)
                 }
             }
-            Extras(cast, trailer, recs).also { synchronized(extrasCache) { extrasCache[cacheKey] = it } }
+            val poster = o.optString("poster_path").takeIf { it.startsWith("/") }?.let { "https://image.tmdb.org/t/p/w500$it" }
+            val backdrop = o.optString("backdrop_path").takeIf { it.startsWith("/") }?.let { "https://image.tmdb.org/t/p/w1280$it" }
+            Extras(cast, trailer, recs, poster, backdrop).also { synchronized(extrasCache) { extrasCache[cacheKey] = it } }
         }
     }
 

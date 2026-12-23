@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -105,7 +107,7 @@ internal fun MovieDetail(e: Entry, onPlay: (Entry, Boolean) -> Unit, onOpen: (De
     LaunchedEffect(e.url) { runCatching { playFocus.requestFocus() } }
 
     Box(Modifier.fillMaxSize()) {
-        Backdrop(details?.backdrop ?: e.logo)
+        Backdrop(extras?.backdrop ?: details?.backdrop ?: e.logo)
         Column(
             Modifier
                 .fillMaxSize()
@@ -269,7 +271,7 @@ internal fun SeriesDetail(series: Series, onPlay: (Entry, Boolean) -> Unit) {
     LaunchedEffect(episodes.isNotEmpty()) { if (episodes.isNotEmpty()) runCatching { firstFocus.requestFocus() } }
 
     Box(Modifier.fillMaxSize()) {
-        Backdrop(details?.backdrop ?: series.logo)
+        Backdrop(extras?.backdrop ?: details?.backdrop ?: series.logo)
         Column(Modifier.fillMaxSize().padding(start = 48.dp, end = 48.dp, top = 40.dp)) {
             Text(displayTitle(series.name), color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
@@ -340,6 +342,8 @@ internal fun SeriesDetail(series: Series, onPlay: (Entry, Boolean) -> Unit) {
                     }
                     Spacer(Modifier.height(12.dp))
                     val shown = episodes.filter { seasons.size <= 1 || it.season == season }
+                    val watched by Store.watched.collectAsState()
+                    val others = remember(watched) { Store.othersWatched() }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 40.dp, top = 4.dp), modifier = Modifier.fillMaxSize()) {
                         items(shown) { e ->
                             val p = history.firstOrNull { it.entry.url == e.url }
@@ -357,6 +361,13 @@ internal fun SeriesDetail(series: Series, onPlay: (Entry, Boolean) -> Unit) {
                                             modifier = Modifier.width(110.dp),
                                         )
                                         Text(e.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        others[e.url]?.let { names ->
+                                            Text("Sett av ${names.joinToString(", ")}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(end = 12.dp))
+                                        }
+                                        if (e.url in watched && (p == null || p.upNext)) {
+                                            Icon(Icons.Rounded.Check, contentDescription = "Sett", tint = Accent, modifier = Modifier.size(18.dp).padding(end = 2.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                        }
                                         if (p != null && p.upNext) Text("Nästa", color = Accent, fontSize = 13.sp)
                                         if (p != null && !p.upNext) Text("${p.minutesLeft} min kvar", color = Muted, fontSize = 13.sp)
                                     }

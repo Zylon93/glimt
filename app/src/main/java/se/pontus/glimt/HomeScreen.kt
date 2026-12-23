@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -64,6 +66,36 @@ internal fun HomeScreen(
     val favSeries by Store.favSeries.collectAsState()
     val favChannels by Store.favChannels.collectAsState()
     val featured = remember(lib) { lib.newestMovies.filter { it.logo != null }.take(8) }
+    val profile by Store.profile.collectAsState()
+    val tmdbKey by Store.tmdbKey.collectAsState()
+    // Barnprofil: större omslag och favoriterna först
+    val posterW = if (profile.kids) 190.dp else 140.dp
+    // "För att du såg …": de två senaste olika titlarna i historiken
+    val recRows by produceState<List<Pair<String, List<Any>>>>(emptyList(), history.firstOrNull()?.entry?.url, lib, tmdbKey) {
+        value = withContext(Dispatchers.Default) {
+            val seen = HashSet<String>()
+            val out = ArrayList<Pair<String, List<Any>>>()
+            for (p in history) {
+                if (out.size >= 2) break
+                val e = p.entry
+                val sname = e.series
+                if (e.kind == Kind.EPISODE && sname != null) {
+                    if (!seen.add("s:$sname")) continue
+                    val s = Current.findSeries(sname) ?: continue
+                    val recs = runCatching { Tmdb.extras(tmdbKey, true, s.tmdb, s.name)?.recommendations }.getOrNull().orEmpty()
+                    val list = Current.similarSeries(s, recs).take(20)
+                    if (list.size >= 3) out += displayTitle(s.name) to list
+                } else if (e.kind == Kind.MOVIE) {
+                    if (!seen.add("m:${e.url}")) continue
+                    val m = Current.findMovie(e) ?: e
+                    val recs = runCatching { Tmdb.extras(tmdbKey, false, m.tmdb, m.title)?.recommendations }.getOrNull().orEmpty()
+                    val list = Current.similarMovies(m, recs).take(20)
+                    if (list.size >= 3) out += displayTitle(m.title) to list
+                }
+            }
+            out
+        }
+    }
 
     // När heron får fokus rullas listan alltid hela vägen upp, så att titeln inte hamnar under menyn
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -81,6 +113,23 @@ internal fun HomeScreen(
                     }
                 }
             }
+        }
+        if (profile.kids) {
+        if (favMovies.isNotEmpty() || favSeries.isNotEmpty()) {
+            item(key = "favs") {
+                Column(Modifier.padding(start = 28.dp)) {
+                    SectionTitle("Favoriter")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(end = 32.dp, top = 6.dp, bottom = 6.dp)) {
+                        items(favSeries) { s ->
+                            PosterCard(s.name, s.logo, "Serie", Modifier.width(posterW), badges = seriesBadges(s)) { onOpen(Detail.Show(s)) }
+                        }
+                        items(favMovies) { e ->
+                            PosterCard(e.title, e.logo, null, Modifier.width(posterW), badges = entryBadges(e)) { onOpen(Detail.Movie(e)) }
+                        }
+                    }
+                }
+            }
+        }
         }
         if (history.isNotEmpty()) {
             item {
@@ -104,16 +153,33 @@ internal fun HomeScreen(
                 }
             }
         }
+        if (!profile.kids) {
         if (favMovies.isNotEmpty() || favSeries.isNotEmpty()) {
-            item {
+            item(key = "favs") {
                 Column(Modifier.padding(start = 28.dp)) {
                     SectionTitle("Favoriter")
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(end = 32.dp, top = 6.dp, bottom = 6.dp)) {
                         items(favSeries) { s ->
-                            PosterCard(s.name, s.logo, "Serie", Modifier.width(140.dp), badges = seriesBadges(s)) { onOpen(Detail.Show(s)) }
+                            PosterCard(s.name, s.logo, "Serie", Modifier.width(posterW), badges = seriesBadges(s)) { onOpen(Detail.Show(s)) }
                         }
                         items(favMovies) { e ->
-                            PosterCard(e.title, e.logo, null, Modifier.width(140.dp), badges = entryBadges(e)) { onOpen(Detail.Movie(e)) }
+                            PosterCard(e.title, e.logo, null, Modifier.width(posterW), badges = entryBadges(e)) { onOpen(Detail.Movie(e)) }
+                        }
+                    }
+                }
+            }
+        }
+        }
+        recRows.forEachIndexed { idx, (title, list) ->
+            item(key = "rec$idx") {
+                Column(Modifier.padding(start = 28.dp)) {
+                    SectionTitle("För att du såg $title")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(end = 32.dp, top = 6.dp, bottom = 6.dp)) {
+                        items(list) { x ->
+                            when (x) {
+                                is Series -> PosterCard(x.name, x.logo, null, Modifier.width(posterW), badges = seriesBadges(x)) { onOpen(Detail.Show(x)) }
+                                is Entry -> PosterCard(x.title, x.logo, null, Modifier.width(posterW), badges = entryBadges(x)) { onOpen(Detail.Movie(x)) }
+                            }
                         }
                     }
                 }
@@ -125,7 +191,7 @@ internal fun HomeScreen(
                     SectionTitle("Nyligen tillagda serier")
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(end = 32.dp, top = 6.dp, bottom = 6.dp)) {
                         items(lib.newestSeries.take(40)) { s ->
-                            PosterCard(s.name, s.logo, null, Modifier.width(140.dp), badges = seriesBadges(s), favorite = favSeries.any { (it.xtreamId ?: it.name) == (s.xtreamId ?: s.name) }) {
+                            PosterCard(s.name, s.logo, null, Modifier.width(posterW), badges = seriesBadges(s), favorite = favSeries.any { (it.xtreamId ?: it.name) == (s.xtreamId ?: s.name) }) {
                                 onOpen(Detail.Show(s))
                             }
                         }
@@ -138,7 +204,7 @@ internal fun HomeScreen(
                 SectionTitle("Nyligen tillagda filmer")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(end = 32.dp, top = 6.dp, bottom = 6.dp)) {
                     items(lib.newestMovies.take(40)) { e ->
-                        PosterCard(e.title, e.logo, null, Modifier.width(140.dp), badges = entryBadges(e), favorite = favMovies.any { it.url == e.url }) {
+                        PosterCard(e.title, e.logo, null, Modifier.width(posterW), badges = entryBadges(e), favorite = favMovies.any { it.url == e.url }) {
                             onOpen(Detail.Movie(e))
                         }
                     }
@@ -168,13 +234,18 @@ private fun Hero(featured: List<Entry>, onPlay: (Entry, Boolean) -> Unit, onOpen
         val id = e.xtreamId
         if (acc != null && id != null) value = runCatching { Xtream.vodInfo(acc, id) }.getOrNull()
     }
+    val heroKey by Store.tmdbKey.collectAsState()
+    val heroExtras by produceState<Tmdb.Extras?>(null, e.url, heroKey, details) {
+        value = null
+        value = runCatching { Tmdb.extras(heroKey, false, e.tmdb ?: details?.tmdbId, e.title) }.getOrNull()
+    }
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
     val subs = rememberSubState(e, prefs)
 
     Box(Modifier.fillMaxWidth().height(540.dp)) {
         AsyncImage(
-            model = ImageRequest.Builder(context).data(details?.backdrop ?: e.logo).crossfade(true).build(),
+            model = ImageRequest.Builder(context).data(heroExtras?.backdrop ?: details?.backdrop ?: e.logo).crossfade(true).build(),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,

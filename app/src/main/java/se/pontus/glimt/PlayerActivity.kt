@@ -203,6 +203,18 @@ class PlayerActivity : ComponentActivity() {
                     }
                     return
                 }
+                // Film/avsnitt: prova en annan version (t.ex. HD i stället för 4K) från en annan kategori
+                if (!isLive) {
+                    val alt = alternativeVersion()
+                    if (alt != null) {
+                        triedUrls += alt.url
+                        toast("Strömmen fungerade inte – provar en annan version")
+                        val pos = player.currentPosition
+                        loadEntry(alt, resume = false)
+                        if (pos > 5_000) player.seekTo(pos)
+                        return
+                    }
+                }
                 toast("Uppspelningsfel: ${error.errorCodeName}")
             }
 
@@ -242,8 +254,35 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- Uppspelning
 
+    /** Kanalen man tittade på innan – vänster på fjärren hoppar tillbaka. */
+    private var previousChannel: Entry? = null
+    /** Versioner som redan provats för den här titeln. */
+    private val triedUrls = HashSet<String>()
+
+    private fun normalize(t: String) = displayTitle(t).lowercase().filter { it.isLetterOrDigit() }
+
+    /** Samma film/avsnitt i en annan kategori som inte provats än. */
+    private fun alternativeVersion(): Entry? {
+        val lib = Current.library ?: return null
+        val e = entry
+        triedUrls += e.url
+        return when (e.kind) {
+            Kind.MOVIE -> {
+                val key = normalize(e.title)
+                if (key.length < 2) return null
+                lib.movies.values.asSequence().flatten()
+                    .firstOrNull { it.url !in triedUrls && normalize(it.title) == key && (e.year == 0 || it.year == 0 || it.year == e.year) }
+            }
+            else -> null
+        }
+    }
+
     private fun loadEntry(e: Entry, resume: Boolean) {
-        if (::entry.isInitialized) saveProgress()
+        if (::entry.isInitialized) {
+            saveProgress()
+            if (entry.kind == Kind.LIVE && e.kind == Kind.LIVE && entry.url != e.url) previousChannel = entry
+            if (normalize(entry.title) != normalize(e.title)) triedUrls.clear()
+        }
         entry = e
         currentUrl = e.url
         query = Subtitles.queryFor(e.title, e.series, e.season, e.episode)
@@ -352,6 +391,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** Startar en kanal: ingen återupptagning, inga nedladdade undertexter, tablå i stället. */
     private fun loadLive(e: Entry) {
+        Store.channelWatched(e)
         player.setMediaItem(baseItem)
         player.prepare()
         player.playWhenReady = true
@@ -612,6 +652,14 @@ class PlayerActivity : ComponentActivity() {
                         }
                         liveMode && ev.key == Key.DirectionUp -> { nextEpisode()?.let { loadEntry(it, resume = false) }; true }
                         liveMode && ev.key == Key.DirectionDown -> { previousEpisode()?.let { loadEntry(it, resume = false) }; true }
+                        liveMode && (ev.key == Key.DirectionLeft || code == KeyEvent.KEYCODE_LAST_CHANNEL || code == KeyEvent.KEYCODE_0) && previousChannel != null -> {
+                            val p = previousChannel!!
+                            toast("Förra kanalen: ${p.title}")
+                            loadEntry(p, resume = false)
+                            true
+                        }
+                        liveMode && code == KeyEvent.KEYCODE_CHANNEL_UP -> { nextEpisode()?.let { loadEntry(it, resume = false) }; true }
+                        liveMode && code == KeyEvent.KEYCODE_CHANNEL_DOWN -> { previousEpisode()?.let { loadEntry(it, resume = false) }; true }
                         liveMode && (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight) -> { overlay = true; true }
                         // Spola utan att menyn kommer upp – bara en liten tidslinje visas en stund
                         ev.key == Key.DirectionLeft -> { scrub(-1, ev.nativeKeyEvent.repeatCount); seekHudAt = System.currentTimeMillis(); true }

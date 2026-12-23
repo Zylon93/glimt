@@ -22,6 +22,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.PlayArrow
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -46,13 +56,22 @@ import java.util.Date
 import java.util.Locale
 
 private const val FAVORITES = "★ Favoritkanaler"
+private const val RECENT = "Senast sedda"
 
 /** Live-TV: kategorier till vänster, kanaler med "nu" och "sedan" till höger. */
 @Composable
 internal fun LiveScreen(lib: Library, onPlay: (Entry) -> Unit) {
     val favs by Store.favChannels.collectAsState()
-    val groups = remember(lib, favs.isNotEmpty()) {
-        (if (favs.isNotEmpty()) listOf(FAVORITES) else emptyList()) + lib.liveGroups
+    val recentAll by Store.recentChannels.collectAsState()
+    // Bara kanaler som fortfarande finns (och inte är dolda) i biblioteket
+    val recent = remember(recentAll, lib) {
+        val urls = lib.live.values.asSequence().flatten().map { it.url }.toHashSet()
+        recentAll.filter { it.url in urls }
+    }
+    var sheetFor by remember { mutableStateOf<Entry?>(null) }
+    val groups = remember(lib, favs.isNotEmpty(), recent.isNotEmpty()) {
+        (if (recent.isNotEmpty()) listOf(RECENT) else emptyList()) +
+            (if (favs.isNotEmpty()) listOf(FAVORITES) else emptyList()) + lib.liveGroups
     }
     if (groups.isEmpty()) {
         Message("Inga kanaler hittades i spellistan.\nDolda språk och vuxeninnehåll gäller även här.")
@@ -60,7 +79,11 @@ internal fun LiveScreen(lib: Library, onPlay: (Entry) -> Unit) {
     }
     var selected by rememberSaveable { mutableStateOf(groups.first()) }
     if (selected !in groups) selected = groups.first()
-    val channels = if (selected == FAVORITES) favs else lib.live[selected].orEmpty()
+    val channels = when (selected) {
+        FAVORITES -> favs
+        RECENT -> recent
+        else -> lib.live[selected].orEmpty()
+    }
 
     Row(Modifier.fillMaxSize().padding(start = 28.dp, top = 20.dp)) {
         Column(Modifier.width(300.dp).fillMaxHeight()) {
@@ -91,7 +114,11 @@ internal fun LiveScreen(lib: Library, onPlay: (Entry) -> Unit) {
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            val n = if (g == FAVORITES) favs.size else lib.live[g]?.size ?: 0
+                            val n = when (g) {
+                                FAVORITES -> favs.size
+                                RECENT -> recent.size
+                                else -> lib.live[g]?.size ?: 0
+                            }
                             Text("$n", color = if (focused) OnAccent else Muted, fontSize = 13.sp)
                         }
                     }
@@ -101,7 +128,7 @@ internal fun LiveScreen(lib: Library, onPlay: (Entry) -> Unit) {
         Spacer(Modifier.width(24.dp))
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Text(
-                "$selected · ${channels.size} kanaler · Håll in OK för favorit",
+                "$selected · ${channels.size} kanaler · Håll in OK för tablå och favorit",
                 color = Muted,
                 fontSize = 14.sp,
                 modifier = Modifier.padding(top = 14.dp, bottom = 14.dp),
@@ -116,8 +143,96 @@ internal fun LiveScreen(lib: Library, onPlay: (Entry) -> Unit) {
                         e = e,
                         favorite = favs.any { it.url == e.url },
                         onClick = { onPlay(e) },
-                        onLongClick = { Store.toggleFavoriteChannel(e) },
+                        onLongClick = { sheetFor = e },
                     )
+                }
+            }
+        }
+    }
+    sheetFor?.let { ch -> ChannelSheet(ch, favorite = favs.any { it.url == ch.url }, onPlay = { sheetFor = null; onPlay(ch) }) { sheetFor = null } }
+}
+
+/** Tablå för en kanal: kommande timmar, påminnelser och favorit. */
+@Composable
+private fun ChannelSheet(e: Entry, favorite: Boolean, onPlay: () -> Unit, onDismiss: () -> Unit) {
+    val epg by produceState<List<Xtream.Program>?>(null, e.url) {
+        val acc = Repo.account
+        val id = e.xtreamId
+        value = if (acc != null && id != null) runCatching { Xtream.shortEpg(acc, id, limit = 30) }.getOrDefault(emptyList()) else emptyList()
+    }
+    val reminders by Store.reminders.collectAsState()
+    val hm = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val day = remember { SimpleDateFormat("EEEE d MMM", Locale("sv")) }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(100); runCatching { first.requestFocus() } }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier
+                .width(760.dp)
+                .fillMaxHeight(0.86f)
+                .background(Surface1, RoundedCornerShape(28.dp))
+                .padding(28.dp),
+        ) {
+            Text(e.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PillButton("Titta nu", primary = true, icon = Icons.Rounded.PlayArrow, modifier = Modifier.focusRequester(first), onClick = onPlay)
+                PillButton(
+                    if (favorite) "Ta bort favorit" else "Lägg till favorit",
+                    primary = false,
+                    icon = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                ) { Store.toggleFavoriteChannel(e) }
+            }
+            Spacer(Modifier.height(18.dp))
+            val list = epg
+            when {
+                list == null -> Text("Hämtar tablå…", color = Muted)
+                list.isEmpty() -> Text("Kanalen har ingen tablå.", color = Muted)
+                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
+                    var lastDay = ""
+                    val now = System.currentTimeMillis()
+                    list.forEach { p ->
+                        val d = day.format(Date(p.start))
+                        if (d != lastDay) {
+                            lastDay = d
+                            item(key = "d$d") { Text(d.replaceFirstChar { it.uppercase() }, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                        }
+                        item(key = "p${p.start}") {
+                            val live = p.start <= now
+                            val r = reminders.any { it.channel.url == e.url && it.start == p.start }
+                            FocusBox(
+                                onClick = {
+                                    when {
+                                        live -> onPlay()
+                                        r -> Store.removeReminder(Store.Reminder(e, p.title, p.start))
+                                        else -> Store.addReminder(Store.Reminder(e, p.title, p.start))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                scale = 1.02f,
+                                glow = false,
+                            ) { focused ->
+                                Row(
+                                    Modifier.fillMaxWidth().background(if (focused) CardBg else Color.Transparent).padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("${hm.format(Date(p.start))}–${hm.format(Date(p.end))}", color = if (live) Color.White else Muted, fontSize = 14.sp, modifier = Modifier.width(120.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(p.title, color = Color.White, fontSize = 16.sp, fontWeight = if (live) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (focused && p.description.isNotBlank()) {
+                                            Text(p.description, color = Muted, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    when {
+                                        live -> Text("PÅGÅR", color = Bad, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        r -> Icon(Icons.Rounded.NotificationsActive, contentDescription = "Påminnelse", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                        focused -> Text("OK = påminn mig", color = Muted, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

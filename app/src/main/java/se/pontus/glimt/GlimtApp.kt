@@ -6,7 +6,24 @@ import android.util.Log
 import java.io.File
 
 /** Sparar kraschrapporter så att de kan visas nästa gång appen startar. */
-class GlimtApp : Application() {
+class GlimtApp : Application(), coil.ImageLoaderFactory {
+    /**
+     * Bilder: mindre minne per omslag (RGB_565), begränsat minnescache och 300 MB på disk,
+     * så att stora listor scrollar mjukt utan att appen tar slut på minne.
+     */
+    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        .allowRgb565(true)
+        .crossfade(150)
+        .respectCacheHeaders(false)
+        .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.20).build() }
+        .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(300L * 1024 * 1024).build() }
+        .build()
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) coil.Coil.imageLoader(this).memoryCache?.trimMemory(level)
+    }
+
     override fun onCreate() {
         super.onCreate()
         Store.init(this)

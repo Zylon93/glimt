@@ -36,6 +36,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
@@ -175,6 +176,23 @@ private fun App(prefs: Prefs) {
         activity.startActivity(PlayerActivity.intent(activity, e, resume))
     }
     val open: (Detail) -> Unit = { detail = it }
+
+    // ---- Påminnelser om program i live-TV ----
+    var dueReminder by remember { mutableStateOf<Store.Reminder?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            val due = Store.reminders.value.firstOrNull { it.start - now < 60_000 }
+            if (due != null) {
+                Store.removeReminder(due)
+                if (now - due.start < 15 * 60_000) {
+                    dueReminder = due
+                    android.widget.Toast.makeText(appContext, "${due.title} börjar nu på ${due.channel.title}", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            kotlinx.coroutines.delay(20_000)
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (Repo.state.value is LoadState.Idle && prefs.m3uUrl.isNotBlank()) {
@@ -364,6 +382,9 @@ private fun App(prefs: Prefs) {
                 onAdd = { requirePin("Föräldra-PIN") { newProfile = true } },
                 onDelete = { p -> requirePin("Ta bort ${p.name}?") { Store.deleteProfile(p.id) } },
             )
+        }
+        dueReminder?.let { r ->
+            ReminderBanner(r, onWatch = { dueReminder = null; play(r.channel, false) }, onDismiss = { dueReminder = null })
         }
         pinRequest?.let { (title, action) ->
             PinDialog(title, expected = if (title.startsWith("Välj")) null else pin) { code ->
@@ -1040,6 +1061,35 @@ private fun SwitchRow(label: String, checked: Boolean, onToggle: () -> Unit) {
                 contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
             ) {
                 Box(Modifier.padding(4.dp).size(22.dp).background(if (checked) OnAccent else Color.White, RoundedCornerShape(50)))
+            }
+        }
+    }
+}
+
+
+/** Ruta nere till höger när ett program man bett om påminnelse för börjar. */
+@Composable
+private fun ReminderBanner(r: Store.Reminder, onWatch: () -> Unit, onDismiss: () -> Unit) {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(r) {
+        runCatching { focus.requestFocus() }
+        kotlinx.coroutines.delay(60_000)
+        onDismiss()
+    }
+    BackHandler { onDismiss() }
+    Box(Modifier.fillMaxSize().padding(36.dp), contentAlignment = Alignment.BottomEnd) {
+        Column(
+            Modifier
+                .width(420.dp)
+                .background(Surface1, RoundedCornerShape(24.dp))
+                .padding(22.dp),
+        ) {
+            Text("Börjar nu på ${r.channel.title}", color = Muted, fontSize = 13.sp)
+            Text(r.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PillButton("Titta", primary = true, icon = Icons.Rounded.PlayArrow, modifier = Modifier.focusRequester(focus), onClick = onWatch)
+                PillButton("Stäng", primary = false, onClick = onDismiss)
             }
         }
     }

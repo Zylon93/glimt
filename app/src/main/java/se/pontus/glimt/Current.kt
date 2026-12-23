@@ -61,6 +61,17 @@ object Current {
         return out.values.take(30)
     }
 
+    /** Serien med ett visst namn i biblioteket. */
+    fun findSeries(name: String): Series? {
+        ensureIndex()
+        return seriesIndex[norm(name)]?.firstOrNull()
+    }
+
+    fun findMovie(e: Entry): Entry? {
+        ensureIndex()
+        return titleIndex[norm(e.title)]?.firstOrNull { it.url == e.url } ?: titleIndex[norm(e.title)]?.firstOrNull()
+    }
+
     private fun genresOf(group: String, cacheKey: String): Set<String> =
         Genres.fromCategory(group).ifEmpty { Tmdb.snapshot()[cacheKey]?.let { Genres.fromTmdb(it) }.orEmpty() }
 }

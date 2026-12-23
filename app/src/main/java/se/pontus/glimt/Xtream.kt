@@ -208,7 +208,7 @@ object Xtream {
     /** Nu och kommande program för en kanal (get_short_epg). Cachas i fem minuter. */
     suspend fun shortEpg(acc: XtreamAccount, streamId: String, limit: Int = 4): List<Program> {
         val now = System.currentTimeMillis()
-        synchronized(epgCache) { epgCache[streamId] }?.let { (t, list) -> if (now - t < 5 * 60_000) return list }
+        synchronized(epgCache) { epgCache["$streamId:$limit"] }?.let { (t, list) -> if (now - t < 5 * 60_000) return list }
         val list = withContext(Dispatchers.IO) {
             val json = JSONObject(Net.bytes(acc.api("get_short_epg", "&stream_id=$streamId&limit=$limit")).decodeToString())
             val arr = json.optJSONArray("epg_listings") ?: return@withContext emptyList()
@@ -221,7 +221,7 @@ object Xtream {
             }
             out.filter { it.end > now }.sortedBy { it.start }
         }
-        synchronized(epgCache) { epgCache[streamId] = now to list }
+        synchronized(epgCache) { epgCache["$streamId:$limit"] = now to list }
         return list
     }
 

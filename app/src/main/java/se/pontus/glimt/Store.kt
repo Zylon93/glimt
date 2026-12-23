@@ -141,6 +141,72 @@ object Store {
             Progress(entryFromJson(o.getJSONObject("entry")), o.optLong("pos"), o.optLong("dur"), o.optLong("t"), o.optBoolean("new", false))
         }
         _following.value = readArray(k("following")) { o -> Follow(entryFromJson(o.getJSONObject("entry")), o.optLong("t")) }
+        _recentChannels.value = readArray(k("recent_channels")) { entryFromJson(it) }
+        _watched.value = (prefs.getString(k("watched"), "") ?: "").split('\n').filter { it.isNotBlank() }.toSet()
+        _reminders.value = readArray(k("reminders")) { o ->
+            Reminder(entryFromJson(o.getJSONObject("channel")), o.optString("title"), o.optLong("start"))
+        }.filter { it.start > System.currentTimeMillis() - 10 * 60_000 }
+        othersWatchedCache = null
+    }
+
+    // ---------- Senast sedda kanaler ----------
+
+    private val _recentChannels = MutableStateFlow<List<Entry>>(emptyList())
+    val recentChannels: StateFlow<List<Entry>> = _recentChannels
+
+    fun channelWatched(e: Entry) {
+        _recentChannels.value = (listOf(e) + _recentChannels.value.filterNot { it.url == e.url }).take(12)
+        writeArray(k("recent_channels"), _recentChannels.value) { entryToJson(it) }
+    }
+
+    // ---------- Sett-logg (för bockar och "Sett av …") ----------
+
+    private val _watched = MutableStateFlow<Set<String>>(emptySet())
+    /** Adresser till filmer/avsnitt som profilen sett klart. */
+    val watched: StateFlow<Set<String>> = _watched
+
+    private fun markWatched(url: String) {
+        if (url in _watched.value) return
+        // Spara högst 3000 – de äldsta försvinner
+        val list = (_watched.value.toList() + url).takeLast(3000)
+        _watched.value = list.toSet()
+        prefs.edit().putString(k("watched"), list.joinToString("\n")).apply()
+    }
+
+    private var othersWatchedCache: Map<String, List<String>>? = null
+
+    /** Vilka andra profiler som sett klart en viss adress: url -> namn. */
+    fun othersWatched(): Map<String, List<String>> {
+        othersWatchedCache?.let { return it }
+        val out = HashMap<String, MutableList<String>>()
+        for (p in _profiles.value) {
+            if (p.id == pid) continue
+            val key = if (p.id == DEFAULT_PROFILE) "watched" else "${p.id}:watched"
+            (prefs.getString(key, "") ?: "").split('\n').filter { it.isNotBlank() }
+                .forEach { out.getOrPut(it) { ArrayList() }.add(p.name) }
+        }
+        return out.also { othersWatchedCache = it }
+    }
+
+    // ---------- Påminnelser om program i live-TV ----------
+
+    data class Reminder(val channel: Entry, val title: String, val start: Long)
+
+    private val _reminders = MutableStateFlow<List<Reminder>>(emptyList())
+    val reminders: StateFlow<List<Reminder>> = _reminders
+
+    fun addReminder(r: Reminder) {
+        _reminders.value = (_reminders.value.filterNot { it.channel.url == r.channel.url && it.start == r.start } + r).sortedBy { it.start }
+        writeReminders()
+    }
+
+    fun removeReminder(r: Reminder) {
+        _reminders.value = _reminders.value.filterNot { it.channel.url == r.channel.url && it.start == r.start }
+        writeReminders()
+    }
+
+    private fun writeReminders() = writeArray(k("reminders"), _reminders.value) { r ->
+        JSONObject().put("channel", entryToJson(r.channel)).put("title", r.title).put("start", r.start)
     }
 
     // ---------- Profiler ----------
@@ -198,7 +264,8 @@ object Store {
         _profiles.value = _profiles.value.filterNot { it.id == id }
         writeProfiles()
         val e = prefs.edit()
-        listOf("fav_channels", "fav_movies", "fav_series", "history", "following", "series_prefs").forEach { e.remove("$id:$it") }
+        listOf("fav_channels", "fav_movies", "fav_series", "history", "following", "series_prefs", "recent_channels", "watched", "reminders")
+            .forEach { e.remove("$id:$it") }
         e.apply()
         if (pid == id) switchProfile(DEFAULT_PROFILE)
     }
@@ -273,6 +340,7 @@ object Store {
         next: Entry? = null,
     ) {
         if (e.kind == Kind.LIVE) return // live-TV har ingen position att fortsätta från
+        if (finished) markWatched(e.url)
         // Bara öppnad några sekunder: ändra ingenting
         if (!finished && position < 10_000) return
         var rest = _history.value.filterNot { it.entry.url == e.url }

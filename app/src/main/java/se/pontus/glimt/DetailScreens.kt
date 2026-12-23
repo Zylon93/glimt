@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Text
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.Composable
@@ -225,6 +227,28 @@ private fun CastRow(cast: List<Tmdb.Person>) {
 }
 
 /** Öppnar trailern i YouTube-appen. */
+/** Stremio installerat? (kräver <queries> i manifestet) */
+internal fun hasStremio(context: android.content.Context): Boolean =
+    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("stremio:///"))
+        .resolveActivity(context.packageManager) != null ||
+        context.packageManager.getLaunchIntentForPackage("com.stremio.one") != null
+
+/** Öppnar serien i Stremio, på ett visst avsnitt om säsong anges. */
+internal fun openInStremio(context: android.content.Context, imdb: String?, season: Int? = null) {
+    val uri = when {
+        imdb == null -> null
+        season != null -> "stremio:///detail/series/$imdb/$imdb:$season:1"
+        else -> "stremio:///detail/series/$imdb"
+    }
+    val intent = uri?.let { android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(it)) }
+        ?: context.packageManager.getLaunchIntentForPackage("com.stremio.one")
+    try {
+        context.startActivity(intent!!.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: Exception) {
+        android.widget.Toast.makeText(context, "Kunde inte öppna Stremio", android.widget.Toast.LENGTH_LONG).show()
+    }
+}
+
 internal fun openTrailer(context: android.content.Context, key: String) {
     val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=$key"))
         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -316,6 +340,11 @@ internal fun SeriesDetail(series: Series, onPlay: (Entry, Boolean) -> Unit) {
                 }
                 extras?.trailerKey?.let { key -> PillButton("Trailer", primary = false, icon = Icons.Rounded.Movie) { openTrailer(context, key) } }
                 PillButton(if (isFav) "Favorit" else "Lägg till favorit", primary = false, icon = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder) { Store.toggleFavorite(series) }
+                val stremio = remember { hasStremio(context) }
+                val imdb = details?.imdbId ?: extras?.imdbId
+                if (stremio) {
+                    PillButton("Öppna i Stremio", primary = false, icon = Icons.Rounded.OpenInNew) { openInStremio(context, imdb) }
+                }
                 if (last != null) {
                     PillButton("Ta bort från Fortsätt titta", primary = false, icon = Icons.Rounded.Close) {
                         Store.removeSeries(series.name, series.xtreamId)
@@ -330,7 +359,8 @@ internal fun SeriesDetail(series: Series, onPlay: (Entry, Boolean) -> Unit) {
                     CircularProgressIndicator(color = Accent)
                 }
                 else -> {
-                    if (seasons.size > 1) {
+                    val stremioMissing = remember(extras, seasons) { extras?.airedSeasons.orEmpty().any { it !in seasons } && hasStremio(context) }
+                    if (seasons.size > 1 || stremioMissing) {
                         Spacer(Modifier.height(18.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp)) {
                             items(seasons) { s ->
@@ -358,6 +388,23 @@ internal fun SeriesDetail(series: Series, onPlay: (Entry, Boolean) -> Unit) {
                                         color = if (focused || s == season) Color.Black else Color.White,
                                         fontSize = 15.sp,
                                     )
+                                }
+                            }
+                            // Säsonger som sänts men saknas i spellistan: öppnas i Stremio
+                            val missing = extras?.airedSeasons.orEmpty().filter { it !in seasons }
+                            if (missing.isNotEmpty() && hasStremio(context)) {
+                                items(missing) { m ->
+                                    FocusBox(onClick = { openInStremio(context, details?.imdbId ?: extras?.imdbId, m) }, shape = RoundedCornerShape(50)) { focused ->
+                                        Text(
+                                            "Säsong $m · Stremio",
+                                            color = if (focused) Color.Black else Muted,
+                                            fontSize = 15.sp,
+                                            modifier = Modifier
+                                                .background(if (focused) Color.White else Color.White.copy(alpha = 0.06f), RoundedCornerShape(50))
+                                                .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(50))
+                                                .padding(horizontal = 18.dp, vertical = 9.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -7,6 +7,15 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!-- För att se om Stremio finns installerat -->
+    <queries>
+        <package android:name="com.stremio.one" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="stremio" />
+        </intent>
+    </queries>
+
     <application
         android:name=".GlimtApp"
         android:allowBackup="false"

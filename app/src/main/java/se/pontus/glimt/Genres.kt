@@ -195,6 +195,9 @@ object Tmdb {
         /** Bilder i hög upplösning från TMDB. */
         val poster: String? = null,
         val backdrop: String? = null,
+        val imdbId: String? = null,
+        /** Säsonger som sänts (bara serier), t.ex. [1, 2, 3]. */
+        val airedSeasons: List<Int> = emptyList(),
     )
 
     private val extrasCache = HashMap<String, Extras>()
@@ -213,7 +216,7 @@ object Tmdb {
                 get(key, "/search/$type?query=$q$yearParam&include_adult=false").optJSONArray("results")
                     ?.optJSONObject(0)?.optInt("id")?.takeIf { it > 0 }?.toString()
             } ?: return@withContext null
-            val o = get(key, "/$type/$id?append_to_response=credits,videos,recommendations&language=sv-SE&include_video_language=sv,en")
+            val o = get(key, "/$type/$id?append_to_response=credits,videos,recommendations,external_ids&language=sv-SE&include_video_language=sv,en")
             val cast = ArrayList<Person>()
             o.optJSONObject("credits")?.optJSONArray("cast")?.let { arr ->
                 for (i in 0 until minOf(arr.length(), 14)) {
@@ -243,7 +246,19 @@ object Tmdb {
             }
             val poster = o.optString("poster_path").takeIf { it.startsWith("/") }?.let { "https://image.tmdb.org/t/p/w500$it" }
             val backdrop = o.optString("backdrop_path").takeIf { it.startsWith("/") }?.let { "https://image.tmdb.org/t/p/w1280$it" }
-            Extras(cast, trailer, recs, poster, backdrop).also { synchronized(extrasCache) { extrasCache[cacheKey] = it } }
+            val imdb = (o.optString("imdb_id").ifBlank { o.optJSONObject("external_ids")?.optString("imdb_id").orEmpty() })
+                .takeIf { it.startsWith("tt") }
+            val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date())
+            val aired = ArrayList<Int>()
+            o.optJSONArray("seasons")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val ss = arr.optJSONObject(i) ?: continue
+                    val n = ss.optInt("season_number")
+                    val date = ss.optString("air_date")
+                    if (n > 0 && ss.optInt("episode_count") > 0 && date.isNotBlank() && date <= today) aired += n
+                }
+            }
+            Extras(cast, trailer, recs, poster, backdrop, imdb, aired.sorted()).also { synchronized(extrasCache) { extrasCache[cacheKey] = it } }
         }
     }
 

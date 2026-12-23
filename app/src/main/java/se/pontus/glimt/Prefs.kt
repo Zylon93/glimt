@@ -30,4 +30,21 @@ class Prefs(context: Context) {
     var autoSubs: Boolean
         get() = p.getBoolean("auto_subs", true)
         set(v) { p.edit().putBoolean("auto_subs", v).apply() }
+
+    /** Undertextstorlek: 0 = liten, 1 = normal, 2 = stor, 3 = extra stor. */
+    var subSize: Int
+        get() = p.getInt("sub_size", 1)
+        set(v) { p.edit().putInt("sub_size", v).apply() }
+
+    /** Bakgrund bakom undertext: 0 = ingen (bara skugga), 1 = halvgenomskinlig, 2 = svart. */
+    var subBg: Int
+        get() = p.getInt("sub_bg", 1)
+        set(v) { p.edit().putInt("sub_bg", v).apply() }
+
+    companion object {
+        val SUB_SIZES = listOf("Liten", "Normal", "Stor", "Extra stor")
+        val SUB_SP = listOf(24f, 30f, 38f, 46f)
+        val SUB_BGS = listOf("Ingen", "Halvgenomskinlig", "Svart")
+        val SUB_BG_ALPHA = listOf(0f, 0.45f, 0.9f)
+    }
 }

@@ -224,6 +224,16 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
+                // Hackar strömmen (buffrar om flera gånger på kort tid): erbjud en annan version
+                if (state == Player.STATE_READY) everReady = true
+                if (state == Player.STATE_BUFFERING && everReady && !isLive) {
+                    val now = System.currentTimeMillis()
+                    stalls.removeAll { now - it > 120_000 }
+                    stalls += now
+                    if (stalls.size >= 3 && stutterOffer == null && now - stutterOfferedAt > 300_000) {
+                        findAlternative()?.let { stutterOffer = it; stutterOfferedAt = now }
+                    }
+                }
                 if (state == Player.STATE_READY) updateBadges()
                 if (state == Player.STATE_ENDED) onEnded()
             }
@@ -261,11 +271,20 @@ class PlayerActivity : ComponentActivity() {
 
     private fun normalize(t: String) = displayTitle(t).lowercase().filter { it.isLetterOrDigit() }
 
-    /** Samma film/avsnitt i en annan kategori som inte provats än. */
+    private var everReady = false
+    private val stalls = ArrayList<Long>()
+    private var stutterOffer by mutableStateOf<Entry?>(null)
+    private var stutterOfferedAt = 0L
+
     private fun alternativeVersion(): Entry? {
+        triedUrls += entry.url
+        return findAlternative()
+    }
+
+    /** Samma film i en annan kategori som inte provats än. */
+    private fun findAlternative(): Entry? {
         val lib = Current.library ?: return null
         val e = entry
-        triedUrls += e.url
         return when (e.kind) {
             Kind.MOVIE -> {
                 val key = normalize(e.title)
@@ -283,6 +302,9 @@ class PlayerActivity : ComponentActivity() {
             if (entry.kind == Kind.LIVE && e.kind == Kind.LIVE && entry.url != e.url) previousChannel = entry
             if (normalize(entry.title) != normalize(e.title)) triedUrls.clear()
         }
+        everReady = false
+        stalls.clear()
+        stutterOffer = null
         entry = e
         currentUrl = e.url
         query = Subtitles.queryFor(e.title, e.series, e.season, e.episode)
@@ -629,6 +651,16 @@ class PlayerActivity : ComponentActivity() {
                     when {
                         code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlay(); true }
                         code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_CAPTIONS -> { showSubtitleMenu(); true }
+                        stutterOffer != null && !overlay && (ev.key == Key.DirectionCenter || ev.key == Key.Enter) -> {
+                            val alt = stutterOffer!!
+                            stutterOffer = null
+                            triedUrls += entry.url
+                            triedUrls += alt.url
+                            val pos = player.currentPosition
+                            loadEntry(alt, resume = false)
+                            if (pos > 5_000) player.seekTo(pos)
+                            true
+                        }
                         syncMode -> {
                             when (ev.key) {
                                 Key.DirectionLeft -> subOffset -= 100
@@ -677,6 +709,21 @@ class PlayerActivity : ComponentActivity() {
                         useController = false
                         player = this@PlayerActivity.player
                         setKeepContentOnPlayerReset(true)
+                        // Inbyggda undertexter i samma storlek och stil som de nedladdade
+                        subtitleView?.apply {
+                            val bgA = (Prefs.SUB_BG_ALPHA[prefs.subBg.coerceIn(0, 2)] * 255).toInt()
+                            setStyle(
+                                androidx.media3.ui.CaptionStyleCompat(
+                                    android.graphics.Color.WHITE,
+                                    android.graphics.Color.argb(bgA, 0, 0, 0),
+                                    android.graphics.Color.TRANSPARENT,
+                                    androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                                    android.graphics.Color.BLACK,
+                                    null,
+                                )
+                            )
+                            setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * listOf(0.8f, 1f, 1.25f, 1.5f)[prefs.subSize.coerceIn(0, 3)])
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -690,8 +737,8 @@ class PlayerActivity : ComponentActivity() {
                 Text(
                     line,
                     color = Color.White,
-                    fontSize = 30.sp,
-                    lineHeight = 38.sp,
+                    fontSize = Prefs.SUB_SP[prefs.subSize.coerceIn(0, 3)].sp,
+                    lineHeight = (Prefs.SUB_SP[prefs.subSize.coerceIn(0, 3)] * 1.27f).sp,
                     fontWeight = FontWeight.Medium,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     style = androidx.compose.ui.text.TextStyle(
@@ -700,7 +747,7 @@ class PlayerActivity : ComponentActivity() {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(start = 80.dp, end = 80.dp, bottom = if (overlay) 230.dp else 56.dp)
-                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = Prefs.SUB_BG_ALPHA[prefs.subBg.coerceIn(0, 2)]), RoundedCornerShape(8.dp))
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             }
@@ -724,6 +771,20 @@ class PlayerActivity : ComponentActivity() {
             }
             if (overlay && !syncMode) Controls(playFocus)
             if (!overlay && !syncMode && !liveMode && seekHud) SeekHud(Modifier.align(Alignment.BottomCenter))
+            stutterOffer?.let { alt ->
+                LaunchedEffect(alt) { delay(15_000); stutterOffer = null }
+                Column(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(40.dp)
+                        .background(Color(0xE6211F26), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 22.dp, vertical = 16.dp),
+                ) {
+                    Text("Hackar det?", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Tryck OK för att prova en annan version", color = Color.White.copy(alpha = 0.75f), fontSize = 14.sp)
+                    Text(alt.group, color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, maxLines = 1)
+                }
+            }
             if (countdown) {
                 NextEpisodeCard(Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = if (overlay) 210.dp else 60.dp))
             } else if (segment != null) {

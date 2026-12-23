@@ -153,6 +153,9 @@ internal fun MovieDetail(e: Entry, onPlay: (Entry, Boolean) -> Unit, onOpen: (De
                         }
                         extras?.trailerKey?.let { key -> PillButton("Trailer", primary = false, icon = Icons.Rounded.Movie) { openTrailer(context, key) } }
                         PillButton(if (isFav) "Favorit" else "Lägg till favorit", primary = false, icon = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder) { Store.toggleFavorite(e) }
+                        val watchedSet by Store.watched.collectAsState()
+                        val seen = e.url in watchedSet
+                        PillButton(if (seen) "Sedd" else "Markera som sedd", primary = false, icon = Icons.Rounded.Check) { Store.setWatched(e, !seen) }
                         if (progress != null) {
                             PillButton("Ta bort", primary = false, icon = Icons.Rounded.Close) { Store.removeProgress(e.url) }
                         }
@@ -321,7 +324,16 @@ internal fun SeriesDetail(series: Series, onPlay: (Entry, Boolean) -> Unit) {
                         Spacer(Modifier.height(18.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp)) {
                             items(seasons) { s ->
-                                FocusBox(onClick = { season = s }, shape = RoundedCornerShape(50)) { focused ->
+                                FocusBox(
+                                    onClick = { season = s },
+                                    // Håll in OK: hela säsongen sedd (eller osedd om allt redan var sett)
+                                    onLongClick = {
+                                        val eps = episodes.filter { it.season == s }
+                                        val all = eps.all { it.url in Store.watched.value }
+                                        eps.forEach { Store.setWatched(it, !all) }
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                ) { focused ->
                                     Text(
                                         if (s > 0) "Säsong $s" else "Övrigt",
                                         modifier = Modifier
@@ -341,13 +353,20 @@ internal fun SeriesDetail(series: Series, onPlay: (Entry, Boolean) -> Unit) {
                         }
                     }
                     Spacer(Modifier.height(12.dp))
+                    Text("Håll in OK på ett avsnitt eller en säsong för att markera som sett", color = Muted, fontSize = 13.sp)
                     val shown = episodes.filter { seasons.size <= 1 || it.season == season }
                     val watched by Store.watched.collectAsState()
                     val others = remember(watched) { Store.othersWatched() }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 40.dp, top = 4.dp), modifier = Modifier.fillMaxSize()) {
                         items(shown) { e ->
                             val p = history.firstOrNull { it.entry.url == e.url }
-                            FocusBox(onClick = { onPlay(e, true) }, modifier = Modifier.fillMaxWidth(), scale = 1.02f) { focused ->
+                            FocusBox(
+                                onClick = { onPlay(e, true) },
+                                // Håll in OK: markera som sedd/osedd
+                                onLongClick = { Store.setWatched(e, e.url !in watched) },
+                                modifier = Modifier.fillMaxWidth(),
+                                scale = 1.02f,
+                            ) { focused ->
                                 Column(
                                     Modifier
                                         .fillMaxWidth()

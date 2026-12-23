@@ -4,6 +4,8 @@ import android.app.Application
 import android.os.Build
 import android.util.Log
 import java.io.File
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
 
 /** Sparar kraschrapporter så att de kan visas nästa gång appen startar. */
 class GlimtApp : Application(), coil.ImageLoaderFactory {
@@ -27,6 +29,11 @@ class GlimtApp : Application(), coil.ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Store.init(this)
+        // Fortsätt titta på Google TV:s hemskärm, uppdateras (med lite fördröjning) när historiken ändras
+        @OptIn(kotlinx.coroutines.FlowPreview::class)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+            Store.history.debounce(3_000).collect { h -> runCatching { WatchNext.sync(this@GlimtApp, h) } }
+        }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {

@@ -439,6 +439,7 @@ internal fun Modifier.dpadEscape(): Modifier {
 
 /** Små märken på omslag: 4K och SV (svenskt tal eller svensk text enligt kategori/titel). */
 internal fun entryBadges(e: Entry): List<String> = listOfNotNull(
+    "SETT".takeIf { e.url in Store.watched.value },
     "4K".takeIf { is4k(e.title, e.group) },
     "SV".takeIf { isSwedish(e.title, e.group) },
 )

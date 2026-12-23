@@ -173,6 +173,21 @@ object Store {
         prefs.edit().putString(k("watched"), list.joinToString("\n")).apply()
     }
 
+    /** Markera som sedd/osedd för hand. Sedd tar också bort den från Fortsätt titta. */
+    fun setWatched(e: Entry, watched: Boolean) {
+        if (watched) {
+            markWatched(e.url)
+            if (_history.value.any { it.entry.url == e.url }) {
+                _history.value = _history.value.filterNot { it.entry.url == e.url }
+                writeHistory()
+            }
+        } else if (e.url in _watched.value) {
+            val list = _watched.value.filterNot { it == e.url }
+            _watched.value = list.toSet()
+            prefs.edit().putString(k("watched"), list.joinToString("\n")).apply()
+        }
+    }
+
     private var othersWatchedCache: Map<String, List<String>>? = null
 
     /** Vilka andra profiler som sett klart en viss adress: url -> namn. */

@@ -67,6 +67,7 @@ dependencies {
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     testImplementation("junit:junit:4.13.2")
+    implementation("androidx.tvprovider:tvprovider:1.0.0")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")

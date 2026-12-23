@@ -36,6 +36,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -97,11 +99,26 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Store.init(this)
         val prefs = Prefs(this)
+        handleLink(intent)
         setContent {
             GlimtTheme {
                 Surface(Modifier.fillMaxSize(), color = Bg) { App(prefs) }
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleLink(intent)
+    }
+
+    /** glimt://play?u=… från Google TV:s Fortsätt titta: starta direkt där man var. */
+    private fun handleLink(intent: android.content.Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme != "glimt" || data.host != "play") return
+        val url = data.getQueryParameter("u") ?: return
+        val p = Store.history.value.firstOrNull { it.entry.url == url } ?: return
+        startActivity(PlayerActivity.intent(this, p.entry, resume = true))
     }
 }
 
@@ -996,6 +1013,26 @@ private fun SettingsScreen(
             val autoSkip by Store.autoSkipIntro.collectAsState()
             SwitchRow("Hoppa över intro och återblick automatiskt", autoSkip) { Store.setAutoSkipIntro(!autoSkip) }
             Text("Fungerar för titlar som finns i TheIntroDB. Sovtimer finns i spelarens meny.", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            var subSize by remember { mutableStateOf(prefs.subSize) }
+            var subBg by remember { mutableStateOf(prefs.subBg) }
+            Spacer(Modifier.height(16.dp))
+            NavRow(Icons.Rounded.FormatSize, "Undertextstorlek", Prefs.SUB_SIZES[subSize]) {
+                subSize = (subSize + 1) % Prefs.SUB_SIZES.size; prefs.subSize = subSize
+            }
+            NavRow(Icons.Rounded.Subtitles, "Bakgrund bakom undertext", Prefs.SUB_BGS[subBg]) {
+                subBg = (subBg + 1) % Prefs.SUB_BGS.size; prefs.subBg = subBg
+            }
+            Box(
+                Modifier.fillMaxWidth().height(110.dp).padding(top = 10.dp).background(Color(0xFF3A4A5A), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Text(
+                    "Så här ser undertexten ut",
+                    color = Color.White,
+                    fontSize = (Prefs.SUB_SP[subSize] * 0.7f).sp,
+                    modifier = Modifier.padding(bottom = 12.dp).background(Color.Black.copy(alpha = Prefs.SUB_BG_ALPHA[subBg]), RoundedCornerShape(6.dp)).padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
         }
 
         SettingsCard("App") {

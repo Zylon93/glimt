@@ -41,6 +41,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Refresh
@@ -128,8 +131,22 @@ private fun App(prefs: Prefs) {
     val tmdbVersion by Tmdb.version.collectAsState()
 
     // Biblioteket utan dolda kategorier, och samma bibliotek grupperat efter genre
+    val profile by Store.profile.collectAsState()
+    val pin by Store.pin.collectAsState()
+    // Profilväljaren visas vid start om det finns flera profiler
+    var showPicker by rememberSaveable { mutableStateOf(Store.profiles.value.size > 1) }
+    var newProfile by remember { mutableStateOf(false) }
+    // Begäran om föräldra-PIN: titel och vad som ska hända när koden stämmer
+    var pinRequest by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    val requirePin: (String, () -> Unit) -> Unit = { title, action ->
+        if (pin.isBlank()) action() else pinRequest = title to action
+    }
+
     val readyLib = (state as? LoadState.Ready)?.library
-    val filteredLib = remember(readyLib, hidden, showAdult) { readyLib?.filtered(hidden, showAdult) }
+    val filteredLib = remember(readyLib, hidden, showAdult, profile.kids, tmdbVersion) {
+        val f = readyLib?.filtered(hidden, showAdult && !profile.kids)
+        if (profile.kids) f?.forKids() else f
+    }
     LaunchedEffect(filteredLib, tmdbKey, genreMode) {
         kotlinx.coroutines.delay(1500) // vänta tills man skrivit klart nyckeln
         if (filteredLib != null && genreMode) Tmdb.start(appContext, filteredLib, tmdbKey)
@@ -262,7 +279,15 @@ private fun App(prefs: Prefs) {
                 d is Detail.Show -> SeriesDetail(d.series, play)
                 section == Section.SETTINGS && showCategories ->
                     CategoryScreen((state as? LoadState.Ready)?.library)
-                section == Section.SETTINGS -> SettingsScreen(prefs, hiddenCount = hidden.size, onCheckUpdate = checkUpdate, onCategories = { showCategories = true }) {
+                section == Section.SETTINGS -> SettingsScreen(
+                    prefs,
+                    hiddenCount = hidden.size,
+                    onCheckUpdate = checkUpdate,
+                    onCategories = { showCategories = true },
+                    requirePin = requirePin,
+                    onPinChange = { pinRequest = "Välj en ny fyrsiffrig kod" to {} },
+                    onProfiles = { showPicker = true },
+                ) {
                     scope.launch { Repo.load(appContext, prefs.m3uUrl, forceDownload = true) }
                     section = Section.HOME
                 }
@@ -281,7 +306,7 @@ private fun App(prefs: Prefs) {
                         val browseLib = genreLib ?: lib
                         when (section) {
                             Section.HOME -> HomeScreen(lib, play, open) { section = it }
-                            Section.SEARCH -> SearchScreen(lib, onOpen = open)
+                            Section.SEARCH -> SearchScreen(lib, onOpen = open, onPlayChannel = { play(it, false) })
                             Section.MOVIES -> Browser(browseLib, seriesMode = false, isGenre = genreLib != null, onOpen = open)
                             Section.SERIES -> Browser(browseLib, seriesMode = true, isGenre = genreLib != null, onOpen = open)
                             Section.LIVE -> LiveScreen(lib) { e -> play(e, false) }
@@ -296,14 +321,59 @@ private fun App(prefs: Prefs) {
         TopBar(
             contentFocus = contentFocus,
             current = section,
-            onSelect = {
-                section = it
-                detail = null
-                showCategories = false
+            onSelect = { target ->
+                val go = {
+                    section = target
+                    detail = null
+                    showCategories = false
+                }
+                // I en barnprofil kräver inställningarna föräldra-PIN
+                if (target == Section.SETTINGS && profile.kids && section != Section.SETTINGS) requirePin("Föräldra-PIN", go) else go()
             },
+            profile = profile,
+            onProfile = { showPicker = true },
             updateLabel = update?.let { updateStatus ?: "Uppdatera till ${it.versionName}" },
             onUpdate = startUpdate,
         )
+
+        // ---- Profiler och föräldra-PIN (ovanpå allt annat) ----
+        if (newProfile) {
+            NewProfileScreen(
+                onDone = { name, kids ->
+                    val p = Store.addProfile(name, kids)
+                    Store.switchProfile(p.id)
+                    newProfile = false
+                    showPicker = false
+                    section = Section.HOME
+                },
+                onCancel = { newProfile = false },
+            )
+        } else if (showPicker) {
+            androidx.activity.compose.BackHandler { showPicker = false }
+            ProfilePicker(
+                onPicked = { p ->
+                    val go = {
+                        Store.switchProfile(p.id)
+                        showPicker = false
+                        detail = null
+                        section = Section.HOME
+                    }
+                    // Att lämna en barnprofil kräver föräldra-PIN
+                    if (profile.kids && p.id != profile.id) requirePin("Föräldra-PIN", go) else go()
+                },
+                onAdd = { requirePin("Föräldra-PIN") { newProfile = true } },
+                onDelete = { p -> requirePin("Ta bort ${p.name}?") { Store.deleteProfile(p.id) } },
+            )
+        }
+        pinRequest?.let { (title, action) ->
+            PinDialog(title, expected = if (title.startsWith("Välj")) null else pin) { code ->
+                pinRequest = null
+                if (code != null) {
+                    if (title.startsWith("Välj")) Store.setPin(code)
+                    action()
+                }
+            }
+        }
     }
 }
 
@@ -317,6 +387,8 @@ private fun TopBar(
     contentFocus: androidx.compose.ui.focus.FocusRequester,
     current: Section,
     onSelect: (Section) -> Unit,
+    profile: Store.Profile,
+    onProfile: () -> Unit,
     updateLabel: String?,
     onUpdate: () -> Unit,
 ) {
@@ -361,6 +433,11 @@ private fun TopBar(
         }
         Text(clock, color = Muted, fontSize = 17.sp)
         Spacer(Modifier.width(14.dp))
+        // Profilbild: byt profil
+        FocusBox(onClick = onProfile, shape = androidx.compose.foundation.shape.CircleShape, scale = 1.1f, glow = false) { focused ->
+            ProfileAvatar(profile, 42, focused)
+        }
+        Spacer(Modifier.width(10.dp))
         val settingsSelected = current == Section.SETTINGS
         FocusBox(onClick = { onSelect(Section.SETTINGS) }, shape = RoundedCornerShape(50), scale = 1.08f, glow = false) { focused ->
             Box(
@@ -565,13 +642,14 @@ private fun <T> Grid(list: List<T>, emptyText: String, minWidth: Int = 150, card
 // ---------------------------------------------------------------- Sök
 
 private sealed interface Hit {
+    data class C(val e: Entry) : Hit
     data class M(val e: Entry) : Hit
     data class S(val s: Series) : Hit
 }
 
 /** Sök bland alla filmer och serier samtidigt. Körs i bakgrunden så att tangentbordet inte hackar. */
 @Composable
-private fun SearchScreen(lib: Library, onOpen: (Detail) -> Unit) {
+private fun SearchScreen(lib: Library, onOpen: (Detail) -> Unit, onPlayChannel: (Entry) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<Hit>>(emptyList()) }
     var counts by remember { mutableStateOf(0 to 0) }
@@ -618,7 +696,8 @@ private fun SearchScreen(lib: Library, onOpen: (Detail) -> Unit) {
             val first = words.first()
             val s = series.sortedBy { if (displayTitle(it.name).lowercase().startsWith(first)) 0 else 1 }
             val m = movies.sortedBy { if (displayTitle(it.title).lowercase().startsWith(first)) 0 else 1 }
-            Triple(s.take(150).map { Hit.S(it) } + m.take(300).map { Hit.M(it) }, series.size, movies.size)
+            val channels = lib.live.values.flatten().filter { matches(it.title) }.take(40)
+            Triple(channels.map { Hit.C(it) } + s.take(150).map { Hit.S(it) } + m.take(300).map { Hit.M(it) }, series.size, movies.size)
         }
         hits = result.first
         counts = result.third to result.second
@@ -632,7 +711,7 @@ private fun SearchScreen(lib: Library, onOpen: (Detail) -> Unit) {
             GlimtTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "Sök film eller serie…",
+                placeholder = "Sök film, serie eller kanal…",
                 leading = Icons.Rounded.Search,
                 modifier = Modifier.widthIn(max = 760.dp).weight(1f, fill = false).width(760.dp),
                 focusRequester = fieldFocus,
@@ -655,6 +734,7 @@ private fun SearchScreen(lib: Library, onOpen: (Detail) -> Unit) {
         if (hits.isNotEmpty()) {
             Grid(hits, emptyText = "") { h ->
                 when (h) {
+                    is Hit.C -> PosterCard(h.e.title, h.e.logo, "Live-kanal") { onPlayChannel(h.e) }
                     is Hit.S -> PosterCard(h.s.name, h.s.logo, "Serie", badges = seriesBadges(h.s)) { onOpen(Detail.Show(h.s)) }
                     is Hit.M -> PosterCard(h.e.title, h.e.logo, h.e.group, badges = entryBadges(h.e)) { onOpen(Detail.Movie(h.e)) }
                 }
@@ -788,6 +868,9 @@ private fun SettingsScreen(
     hiddenCount: Int,
     onCheckUpdate: () -> Unit,
     onCategories: () -> Unit,
+    requirePin: (String, () -> Unit) -> Unit,
+    onPinChange: () -> Unit,
+    onProfiles: () -> Unit,
     onSaved: () -> Unit,
 ) {
     var m3u by remember { mutableStateOf(prefs.m3uUrl) }
@@ -841,7 +924,10 @@ private fun SettingsScreen(
             val adultOn by Store.showAdult.collectAsState()
             val genresOn by Store.genreMode.collectAsState()
             SwitchRow("Sortera Filmer och Serier efter genre (Skräck, Komedi …)", genresOn) { Store.setGenreMode(!genresOn) }
-            SwitchRow("Visa vuxeninnehåll (18+)", adultOn) { Store.setShowAdult(!adultOn) }
+            SwitchRow("Visa vuxeninnehåll (18+)", adultOn) {
+                // Att slå på kräver föräldra-PIN om en kod är vald
+                if (adultOn) Store.setShowAdult(false) else requirePin("Föräldra-PIN") { Store.setShowAdult(true) }
+            }
             Spacer(Modifier.height(10.dp))
             var tmdb by remember { mutableStateOf(Store.tmdbKey.value) }
             GlimtTextField(
@@ -864,6 +950,31 @@ private fun SettingsScreen(
                 save()
                 onCategories()
             }
+        }
+
+        SettingsCard("Profiler och föräldrakontroll") {
+            val currentPin by Store.pin.collectAsState()
+            val profiles by Store.profiles.collectAsState()
+            NavRow(Icons.Rounded.Person, "Profiler", "${profiles.size} st · egna favoriter och Fortsätt titta", onProfiles)
+            Spacer(Modifier.height(10.dp))
+            NavRow(
+                Icons.Rounded.Lock,
+                if (currentPin.isBlank()) "Välj föräldra-PIN" else "Byt föräldra-PIN",
+                if (currentPin.isBlank()) "Skyddar 18+, barnprofiler och inställningar i barnprofil"
+                else "Krävs för 18+, nya profiler och för att lämna en barnprofil",
+            ) { requirePin("Föräldra-PIN", onPinChange) }
+            if (currentPin.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                NavRow(Icons.Rounded.LockOpen, "Ta bort föräldra-PIN", "Inga koder krävs längre") {
+                    requirePin("Föräldra-PIN") { Store.setPin("") }
+                }
+            }
+        }
+
+        SettingsCard("Uppspelning") {
+            val autoSkip by Store.autoSkipIntro.collectAsState()
+            SwitchRow("Hoppa över intro och återblick automatiskt", autoSkip) { Store.setAutoSkipIntro(!autoSkip) }
+            Text("Fungerar för titlar som finns i TheIntroDB. Sovtimer finns i spelarens meny.", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
         }
 
         SettingsCard("App") {

@@ -62,6 +62,7 @@ internal fun HomeScreen(
     val history by Store.history.collectAsState()
     val favMovies by Store.favMovies.collectAsState()
     val favSeries by Store.favSeries.collectAsState()
+    val favChannels by Store.favChannels.collectAsState()
     val featured = remember(lib) { lib.newestMovies.filter { it.logo != null }.take(8) }
 
     // När heron får fokus rullas listan alltid hela vägen upp, så att titeln inte hamnar under menyn
@@ -89,6 +90,16 @@ internal fun HomeScreen(
                         items(history.take(20)) { p ->
                             ContinueCard(p, Modifier.width(260.dp)) { onPlay(p.entry, true) }
                         }
+                    }
+                }
+            }
+        }
+        if (favChannels.isNotEmpty()) {
+            item {
+                Column(Modifier.padding(start = 28.dp)) {
+                    SectionTitle("Favoritkanaler", "Live-TV")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(end = 32.dp, top = 6.dp, bottom = 6.dp)) {
+                        items(favChannels) { c -> ChannelCard(c) { onPlay(c, false) } }
                     }
                 }
             }
@@ -259,5 +270,48 @@ internal fun MetaLine(d: Details?) {
                 Text(d.rating, color = Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+    }
+}
+
+
+/** Kanalkort med logga och vad som går nu. */
+@Composable
+private fun ChannelCard(e: Entry, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val epg by produceState<List<Xtream.Program>>(emptyList(), e.url) {
+        val acc = Repo.account
+        val id = e.xtreamId
+        if (acc != null && id != null) value = runCatching { Xtream.shortEpg(acc, id) }.getOrDefault(emptyList())
+    }
+    val now = System.currentTimeMillis()
+    val current = epg.firstOrNull { it.start <= now && it.end > now }
+    Column(Modifier.width(220.dp)) {
+        FocusBox(onClick = onClick, modifier = Modifier.fillMaxWidth().height(124.dp)) {
+            Box(Modifier.fillMaxSize().background(Surface1).padding(18.dp), contentAlignment = Alignment.Center) {
+                if (e.logo != null) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context).data(e.logo).size(300, 170).build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(e.title, color = TextBright, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                }
+                Text(
+                    "LIVE",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .background(Color(0xFFE5484D), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(e.title, color = TextBright, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(current?.title ?: " ", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

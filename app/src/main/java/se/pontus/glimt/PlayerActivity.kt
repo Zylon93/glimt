@@ -37,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -49,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -149,6 +151,13 @@ class PlayerActivity : ComponentActivity() {
     // ---- Nedräkning till nästa avsnitt ----
     private var countdownCancelledFor by mutableStateOf<String?>(null)
     private var countdownLeft by mutableStateOf(10)
+
+    // ---- Sovtimer ----
+    /** Tid då uppspelningen ska stoppas, eller null. */
+    private var sleepAt by mutableStateOf<Long?>(null)
+    /** Stoppa när det här avsnittet/filmen är slut i stället för att gå vidare. */
+    private var sleepAfterThis by mutableStateOf(false)
+    private val autoSkipped = HashSet<String>()
 
     // ---- Liten tidslinje när man spolar med menyn dold ----
     private var seekHudAt by mutableLongStateOf(0L)
@@ -377,7 +386,8 @@ class PlayerActivity : ComponentActivity() {
             player.playWhenReady = true
             return
         }
-        val next = nextEpisode()
+        val next = if (sleepAfterThis) null else nextEpisode()
+        if (sleepAfterThis) toast("Sovtimern: stannar efter det här. God natt!")
         if (next != null) {
             loadEntry(next, resume = false) // sparar det här avsnittet som färdigsett
         } else {
@@ -436,7 +446,7 @@ class PlayerActivity : ComponentActivity() {
     /** Visa nedräkning till nästa avsnitt: under eftertexterna, eller de sista 25 sekunderna. */
     private fun countdownActive(): Boolean {
         val next = nextEpisode() ?: return false
-        if (countdownCancelledFor == currentUrl || duration <= 0 || scrubTarget != null) return false
+        if (sleepAfterThis || countdownCancelledFor == currentUrl || duration <= 0 || scrubTarget != null) return false
         val credits = segments.firstOrNull { it.type == IntroDb.Type.CREDITS }
         return if (credits != null) position >= credits.start && next.url.isNotEmpty()
         else duration - position in 1..25_000
@@ -529,6 +539,27 @@ class PlayerActivity : ComponentActivity() {
         }
 
         val segment = activeSegment()
+        // Hoppa över intro/återblick automatiskt om det är påslaget
+        val autoSkip by Store.autoSkipIntro.collectAsState()
+        LaunchedEffect(segment?.start, currentUrl, autoSkip) {
+            val s = segment ?: return@LaunchedEffect
+            if (!autoSkip || s.type == IntroDb.Type.CREDITS) return@LaunchedEffect
+            val key = "$currentUrl@${s.start}"
+            if (key in autoSkipped) return@LaunchedEffect
+            autoSkipped += key
+            toast(if (s.type == IntroDb.Type.INTRO) "Hoppar över intro" else "Hoppar över återblick")
+            skip(s)
+        }
+        // Sovtimer
+        LaunchedEffect(sleepAt) {
+            val at = sleepAt ?: return@LaunchedEffect
+            while (System.currentTimeMillis() < at) delay(5_000)
+            sleepAt = null
+            player.pause()
+            toast("Sovtimern stoppade uppspelningen. God natt!")
+            delay(1500)
+            finish()
+        }
         LaunchedEffect(seekHudAt) {
             if (seekHudAt == 0L) return@LaunchedEffect
             seekHud = true
@@ -708,6 +739,17 @@ class PlayerActivity : ComponentActivity() {
                         Row {
                             RoundButton(onClick = { showSubtitleMenu() }) { c -> Ic(Icons.Rounded.Subtitles, c) }
                             RoundButton(onClick = { showAudioMenu() }) { c -> Ic(Icons.Rounded.Audiotrack, c) }
+                            RoundButton(onClick = { showSleepMenu() }) { c -> Ic(Icons.Rounded.Bedtime, c) }
+                        }
+                        val sa = sleepAt
+                        if (sa != null || sleepAfterThis) {
+                            Text(
+                                if (sleepAfterThis) "Sovtimer: efter det här"
+                                else "Sovtimer: ${((sa!! - System.currentTimeMillis()) / 60_000 + 1).coerceAtLeast(1)} min",
+                                color = Accent,
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(top = 6.dp, end = 8.dp),
+                            )
                         }
                         if (duration > 0) {
                             val ends = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + duration - position))
@@ -958,6 +1000,33 @@ class PlayerActivity : ComponentActivity() {
         val m = (total % 3600) / 60
         val s = total % 60
         return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    }
+
+    // ---------------------------------------------------------------- Sovtimer
+
+    private fun showSleepMenu() {
+        val options = listOf<Pair<String, () -> Unit>>(
+            ((if (sleepAt == null && !sleepAfterThis) "✓ " else "") + "Av") to { sleepAt = null; sleepAfterThis = false },
+            "15 minuter" to { setSleep(15) },
+            "30 minuter" to { setSleep(30) },
+            "45 minuter" to { setSleep(45) },
+            "60 minuter" to { setSleep(60) },
+            "90 minuter" to { setSleep(90) },
+            ((if (sleepAfterThis) "✓ " else "") + (if (entry.kind == Kind.EPISODE) "När avsnittet är slut" else "När filmen är slut")) to {
+                sleepAt = null
+                sleepAfterThis = true
+            },
+        )
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Sovtimer")
+            .setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }
+            .show()
+    }
+
+    private fun setSleep(minutes: Int) {
+        sleepAfterThis = false
+        sleepAt = System.currentTimeMillis() + minutes * 60_000L
+        toast("Stannar om $minutes minuter")
     }
 
     // ---------------------------------------------------------------- Ljudspår

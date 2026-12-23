@@ -285,3 +285,23 @@ object Tmdb {
         return IntArray(ids.length()) { ids.optInt(it) }
     }
 }
+
+// ---------------------------------------------------------------- Barnprofil
+
+private val kidsChannelWords by lazy {
+    Regex("(?i)(kids|barn|children|junior|disney|cartoon|nick|tecknat|boomerang|baby|anim|familj|family)")
+}
+
+/** Bara barn- och familjeinnehåll: genrerna Animerat och Barn & familj, och barnkanaler i live-TV. */
+fun Library.forKids(): Library {
+    val cache = Tmdb.snapshot()
+    fun kids(genres: Set<String>) = "Animerat" in genres || "Barn & familj" in genres
+    fun movieOk(e: Entry) = kids(Genres.fromCategory(e.group).ifEmpty { cache[Genres.movieKey(e)]?.let { Genres.fromTmdb(it) }.orEmpty() })
+    fun seriesOk(s: Series) = kids(Genres.fromCategory(s.group).ifEmpty { cache[Genres.seriesKey(s)]?.let { Genres.fromTmdb(it) }.orEmpty() })
+    val mm = LinkedHashMap<String, List<Entry>>()
+    for (g in movieGroups) movies[g].orEmpty().filter { movieOk(it) }.takeIf { it.isNotEmpty() }?.let { mm[g] = it }
+    val sm = LinkedHashMap<String, List<Series>>()
+    for (g in seriesGroups) series[g].orEmpty().filter { seriesOk(it) }.takeIf { it.isNotEmpty() }?.let { sm[g] = it }
+    val lg = liveGroups.filter { kidsChannelWords.containsMatchIn(it) }
+    return Library(mm.keys.toList(), mm, sm.keys.toList(), sm, adultGroups, lg, lg.associateWith { live[it].orEmpty() })
+}

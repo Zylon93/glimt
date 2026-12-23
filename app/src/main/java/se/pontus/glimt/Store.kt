@@ -102,31 +102,123 @@ object Store {
             seriesPrefs[key] = change(seriesPrefs[key] ?: SeriesPref(null, false))
             seriesPrefs.forEach { (k, v) -> o.put(k, JSONObject().put("audio", v.audio ?: "").put("off", v.subsOff)) }
         }
-        prefs.edit().putString("series_prefs", o.toString()).apply()
+        prefs.edit().putString(k("series_prefs"), o.toString()).apply()
     }
 
     fun init(context: Context) {
         if (::prefs.isInitialized) return
         prefs = context.getSharedPreferences("glimt_store", Context.MODE_PRIVATE)
         _showAdult.value = prefs.getBoolean("show_adult", false)
-        runCatching {
-            val o = JSONObject(prefs.getString("series_prefs", "{}") ?: "{}")
-            for (k in o.keys()) {
-                val v = o.getJSONObject(k)
-                seriesPrefs[k] = SeriesPref(v.optString("audio").ifBlank { null }, v.optBoolean("off", false))
-            }
-        }
         _sort.value = runCatching { Sort.valueOf(prefs.getString("sort", "NEWEST") ?: "NEWEST") }.getOrDefault(Sort.NEWEST)
         _genreMode.value = prefs.getBoolean("genre_mode", true)
         _tmdbKey.value = prefs.getString("tmdb_key", "").orEmpty()
         _hidden.value = prefs.getStringSet("hidden", emptySet())?.toSet() ?: emptySet()
-        _favChannels.value = readArray("fav_channels") { entryFromJson(it) }
-        _favMovies.value = readArray("fav_movies") { entryFromJson(it) }
-        _favSeries.value = readArray("fav_series") { seriesFromJson(it) }
-        _history.value = readArray("history") { o ->
+        _autoSkipIntro.value = prefs.getBoolean("auto_skip_intro", false)
+        _pin.value = prefs.getString("pin", "").orEmpty()
+        _profiles.value = readProfiles()
+        val current = prefs.getString("current_profile", DEFAULT_PROFILE) ?: DEFAULT_PROFILE
+        pid = if (_profiles.value.any { it.id == current }) current else DEFAULT_PROFILE
+        _profile.value = _profiles.value.first { it.id == pid }
+        loadProfileData()
+    }
+
+    /** Läser favoriter, Fortsätt titta m.m. för den aktiva profilen. */
+    private fun loadProfileData() {
+        synchronized(seriesPrefs) {
+            seriesPrefs.clear()
+            runCatching {
+                val o = JSONObject(prefs.getString(k("series_prefs"), "{}") ?: "{}")
+                for (key in o.keys()) {
+                    val v = o.getJSONObject(key)
+                    seriesPrefs[key] = SeriesPref(v.optString("audio").ifBlank { null }, v.optBoolean("off", false))
+                }
+            }
+        }
+        _favChannels.value = readArray(k("fav_channels")) { entryFromJson(it) }
+        _favMovies.value = readArray(k("fav_movies")) { entryFromJson(it) }
+        _favSeries.value = readArray(k("fav_series")) { seriesFromJson(it) }
+        _history.value = readArray(k("history")) { o ->
             Progress(entryFromJson(o.getJSONObject("entry")), o.optLong("pos"), o.optLong("dur"), o.optLong("t"), o.optBoolean("new", false))
         }
-        _following.value = readArray("following") { o -> Follow(entryFromJson(o.getJSONObject("entry")), o.optLong("t")) }
+        _following.value = readArray(k("following")) { o -> Follow(entryFromJson(o.getJSONObject("entry")), o.optLong("t")) }
+    }
+
+    // ---------- Profiler ----------
+
+    const val DEFAULT_PROFILE = "default"
+
+    /** En profil med egna favoriter och egen Fortsätt titta. Barnprofiler visar bara barninnehåll. */
+    data class Profile(val id: String, val name: String, val kids: Boolean, val color: Int)
+
+    /** Aktiv profil. Standardprofilen använder de gamla nycklarna, så inget behöver flyttas. */
+    private var pid = DEFAULT_PROFILE
+    private fun k(name: String) = if (pid == DEFAULT_PROFILE) name else "$pid:$name"
+
+    private val _profiles = MutableStateFlow(listOf(Profile(DEFAULT_PROFILE, "Jag", false, 0)))
+    val profiles: StateFlow<List<Profile>> = _profiles
+
+    private val _profile = MutableStateFlow(Profile(DEFAULT_PROFILE, "Jag", false, 0))
+    val profile: StateFlow<Profile> = _profile
+
+    private fun readProfiles(): List<Profile> {
+        val list = readArray("profiles") { o ->
+            Profile(o.optString("id"), o.optString("name"), o.optBoolean("kids", false), o.optInt("color"))
+        }.filter { it.id.isNotBlank() }
+        return if (list.none { it.id == DEFAULT_PROFILE }) listOf(Profile(DEFAULT_PROFILE, "Jag", false, 0)) + list else list
+    }
+
+    private fun writeProfiles() = writeArray("profiles", _profiles.value) { p ->
+        JSONObject().put("id", p.id).put("name", p.name).put("kids", p.kids).put("color", p.color)
+    }
+
+    fun switchProfile(id: String) {
+        val p = _profiles.value.firstOrNull { it.id == id } ?: return
+        pid = p.id
+        _profile.value = p
+        prefs.edit().putString("current_profile", p.id).apply()
+        loadProfileData()
+    }
+
+    fun addProfile(name: String, kids: Boolean): Profile {
+        val p = Profile("p" + System.currentTimeMillis().toString(36), name.trim().ifBlank { "Profil" }, kids, _profiles.value.size % 6)
+        _profiles.value = _profiles.value + p
+        writeProfiles()
+        return p
+    }
+
+    fun updateProfile(p: Profile) {
+        _profiles.value = _profiles.value.map { if (it.id == p.id) p else it }
+        writeProfiles()
+        if (p.id == pid) _profile.value = p
+    }
+
+    /** Tar bort en profil och allt den sparat (standardprofilen går inte att ta bort). */
+    fun deleteProfile(id: String) {
+        if (id == DEFAULT_PROFILE) return
+        _profiles.value = _profiles.value.filterNot { it.id == id }
+        writeProfiles()
+        val e = prefs.edit()
+        listOf("fav_channels", "fav_movies", "fav_series", "history", "following", "series_prefs").forEach { e.remove("$id:$it") }
+        e.apply()
+        if (pid == id) switchProfile(DEFAULT_PROFILE)
+    }
+
+    // ---------- Föräldra-PIN och övriga inställningar ----------
+
+    private val _pin = MutableStateFlow("")
+    /** Fyrsiffrig kod som krävs för vuxeninnehåll, för att lämna en barnprofil och för inställningar i barnprofil. Tom = ingen kod. */
+    val pin: StateFlow<String> = _pin
+    fun setPin(v: String) {
+        _pin.value = v
+        prefs.edit().putString("pin", v).apply()
+    }
+
+    private val _autoSkipIntro = MutableStateFlow(false)
+    /** Hoppa över intro och återblick automatiskt (TheIntroDB). */
+    val autoSkipIntro: StateFlow<Boolean> = _autoSkipIntro
+    fun setAutoSkipIntro(v: Boolean) {
+        _autoSkipIntro.value = v
+        prefs.edit().putBoolean("auto_skip_intro", v).apply()
     }
 
     // ---------- Favoritkanaler (live-TV) ----------
@@ -138,7 +230,7 @@ object Store {
         _favChannels.value =
             if (_favChannels.value.any { it.url == e.url }) _favChannels.value.filterNot { it.url == e.url }
             else _favChannels.value + e
-        writeArray("fav_channels", _favChannels.value) { entryToJson(it) }
+        writeArray(k("fav_channels"), _favChannels.value) { entryToJson(it) }
     }
 
     // ---------- Favoriter ----------
@@ -148,14 +240,14 @@ object Store {
 
     fun toggleFavorite(e: Entry) {
         _favMovies.value = if (isFavorite(e)) _favMovies.value.filterNot { it.url == e.url } else listOf(e) + _favMovies.value
-        writeArray("fav_movies", _favMovies.value) { entryToJson(it) }
+        writeArray(k("fav_movies"), _favMovies.value) { entryToJson(it) }
     }
 
     fun toggleFavorite(s: Series) {
         val light = s.copy(episodes = emptyList())
         _favSeries.value =
             if (isFavorite(s)) _favSeries.value.filterNot { seriesKey(it) == seriesKey(s) } else listOf(light) + _favSeries.value
-        writeArray("fav_series", _favSeries.value) { seriesToJson(it) }
+        writeArray(k("fav_series"), _favSeries.value) { seriesToJson(it) }
     }
 
     private fun seriesKey(s: Series) = s.xtreamId ?: "${s.group}/${s.name}"
@@ -222,7 +314,7 @@ object Store {
         writeHistory()
     }
 
-    private fun writeHistory() = writeArray("history", _history.value) { p ->
+    private fun writeHistory() = writeArray(k("history"), _history.value) { p ->
         JSONObject().put("entry", entryToJson(p.entry)).put("pos", p.position).put("dur", p.duration).put("t", p.updated)
             .put("new", p.isNew)
     }
@@ -239,7 +331,7 @@ object Store {
 
     private fun setFollowing(list: List<Follow>) {
         _following.value = list
-        writeArray("following", list) { f -> JSONObject().put("entry", entryToJson(f.lastEpisode)).put("t", f.updated) }
+        writeArray(k("following"), list) { f -> JSONObject().put("entry", entryToJson(f.lastEpisode)).put("t", f.updated) }
     }
 
     /** Ett nytt avsnitt har kommit ut: lägg det först under Fortsätt titta och sluta vänta. */

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -342,6 +343,7 @@ private fun Hero(featured: List<Entry>, onPlay: (Entry, Boolean) -> Unit, onOpen
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 PillButton("Spela", primary = true, icon = Icons.Rounded.PlayArrow, modifier = Modifier.focusRequester(playFocus)) { onPlay(e, true) }
                 PillButton("Mer info", primary = false, icon = Icons.Rounded.Info) { onOpen(Detail.Movie(e)) }
+                PillButton("Överraska mig", primary = false, icon = Icons.Rounded.Shuffle) { Current.surprise()?.let { onOpen(Detail.Movie(it)) } }
             }
         }
         Row(

@@ -167,6 +167,16 @@ internal fun MovieDetail(e: Entry, onPlay: (Entry, Boolean) -> Unit, onOpen: (De
                     }
                 }
             }
+            val versions = remember(e.url) { Current.versions(e) }
+            if (versions.isNotEmpty()) {
+                SectionTitle("Andra versioner")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 32.dp, top = 6.dp, bottom = 6.dp)) {
+                    items(versions) { v ->
+                        val tags = entryBadges(v).filter { it != "SETT" }.joinToString(" · ")
+                        PillButton(listOf(v.group, tags).filter { it.isNotBlank() }.joinToString(" · "), primary = false, icon = Icons.Rounded.PlayArrow) { onPlay(v, true) }
+                    }
+                }
+            }
             val cast = extras?.cast.orEmpty()
             if (cast.isNotEmpty()) {
                 SectionTitle("Skådespelare")

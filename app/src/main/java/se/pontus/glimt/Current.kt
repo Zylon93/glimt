@@ -67,6 +67,22 @@ object Current {
         return seriesIndex[norm(name)]?.firstOrNull()
     }
 
+    /** Samma film i andra kategorier (t.ex. 4K, svenska, HD). */
+    fun versions(e: Entry): List<Entry> {
+        ensureIndex()
+        return titleIndex[norm(e.title)].orEmpty()
+            .filter { it.url != e.url && (e.year == 0 || it.year == 0 || it.year == e.year) }
+            .distinctBy { it.url }.take(8)
+    }
+
+    /** En slumpad bra film som profilen inte sett. */
+    fun surprise(): Entry? {
+        val lib = library ?: return null
+        val seen = Store.watched.value
+        val good = lib.allMovies.filter { it.rating >= 6.5f && it.logo != null && it.url !in seen }
+        return (good.ifEmpty { lib.allMovies }).randomOrNull()
+    }
+
     fun findMovie(e: Entry): Entry? {
         ensureIndex()
         return titleIndex[norm(e.title)]?.firstOrNull { it.url == e.url } ?: titleIndex[norm(e.title)]?.firstOrNull()

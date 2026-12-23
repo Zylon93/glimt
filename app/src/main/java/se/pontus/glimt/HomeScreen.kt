@@ -67,6 +67,17 @@ internal fun HomeScreen(
     val favChannels by Store.favChannels.collectAsState()
     val featured = remember(lib) { lib.newestMovies.filter { it.logo != null }.take(8) }
     val profile by Store.profile.collectAsState()
+    // Extra rader: högst betyg (senaste 15 åren) och svenskt
+    val topRated = remember(lib) {
+        val minYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) - 15
+        lib.allMovies.asSequence().filter { it.rating >= 7f && (it.year == 0 || it.year >= minYear) }
+            .distinctBy { displayTitle(it.title).lowercase() }
+            .sortedWith(compareByDescending<Entry> { it.rating }.thenByDescending { it.year }).take(40).toList()
+    }
+    val swedish = remember(lib) {
+        (lib.allMovies.filter { isSwedish(it.title, it.group) }.sortedByDescending { it.added }.take(30).map { it as Any } +
+            lib.allSeries.filter { isSwedish(it.name, it.group) }.sortedByDescending { it.added }.take(30))
+    }
     val tmdbKey by Store.tmdbKey.collectAsState()
     // Barnprofil: större omslag och favoriterna först
     val posterW = if (profile.kids) 190.dp else 140.dp
@@ -206,6 +217,33 @@ internal fun HomeScreen(
                     items(lib.newestMovies.take(40)) { e ->
                         PosterCard(e.title, e.logo, null, Modifier.width(posterW), badges = entryBadges(e), favorite = favMovies.any { it.url == e.url }) {
                             onOpen(Detail.Movie(e))
+                        }
+                    }
+                }
+            }
+        }
+        if (topRated.size >= 5) {
+            item(key = "top") {
+                Column(Modifier.padding(start = 28.dp)) {
+                    SectionTitle("Högst betyg")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(end = 32.dp, top = 6.dp, bottom = 6.dp)) {
+                        items(topRated) { e ->
+                            PosterCard(e.title, e.logo, "★ %.1f".format(e.rating), Modifier.width(posterW), badges = entryBadges(e)) { onOpen(Detail.Movie(e)) }
+                        }
+                    }
+                }
+            }
+        }
+        if (swedish.size >= 5) {
+            item(key = "sv") {
+                Column(Modifier.padding(start = 28.dp)) {
+                    SectionTitle("Svenskt")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(end = 32.dp, top = 6.dp, bottom = 6.dp)) {
+                        items(swedish) { x ->
+                            when (x) {
+                                is Series -> PosterCard(x.name, x.logo, "Serie", Modifier.width(posterW), badges = seriesBadges(x)) { onOpen(Detail.Show(x)) }
+                                is Entry -> PosterCard(x.title, x.logo, null, Modifier.width(posterW), badges = entryBadges(x)) { onOpen(Detail.Movie(x)) }
+                            }
                         }
                     }
                 }

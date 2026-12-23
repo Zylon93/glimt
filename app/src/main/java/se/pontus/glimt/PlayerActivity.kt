@@ -20,6 +20,10 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -271,6 +275,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun normalize(t: String) = displayTitle(t).lowercase().filter { it.isLetterOrDigit() }
 
+    /** Kanallistan i live-TV (OK öppnar den). */
+    private var channelPanel by mutableStateOf(false)
     private var everReady = false
     private val stalls = ArrayList<Long>()
     private var stutterOffer by mutableStateOf<Entry?>(null)
@@ -596,6 +602,9 @@ class PlayerActivity : ComponentActivity() {
         BackHandler(enabled = overlay || syncMode) {
             if (syncMode) syncMode = false else overlay = false
         }
+        LaunchedEffect(channelPanel) {
+            if (!channelPanel) runCatching { if (overlay) playFocus.requestFocus() else rootFocus.requestFocus() }
+        }
         LaunchedEffect(syncMode) {
             if (syncMode) runCatching { rootFocus.requestFocus() } else prefs.subOffset = subOffset
         }
@@ -672,12 +681,14 @@ class PlayerActivity : ComponentActivity() {
                             }
                             true
                         }
+                        channelPanel -> false // fokusnavigering i kanallistan
                         overlay -> false // vanlig fokusnavigering bland knapparna
                         ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter -> {
                             val next = nextEpisode()
                             when {
                                 countdown && next != null -> loadEntry(next, resume = false)
                                 segment != null -> skip(segment)
+                                liveMode && channels.size > 1 -> channelPanel = true
                                 else -> overlay = true
                             }
                             true
@@ -771,6 +782,7 @@ class PlayerActivity : ComponentActivity() {
             }
             if (overlay && !syncMode) Controls(playFocus)
             if (!overlay && !syncMode && !liveMode && seekHud) SeekHud(Modifier.align(Alignment.BottomCenter))
+            if (channelPanel) ChannelPanel(Modifier.align(Alignment.CenterStart))
             stutterOffer?.let { alt ->
                 LaunchedEffect(alt) { delay(15_000); stutterOffer = null }
                 Column(
@@ -1279,6 +1291,76 @@ class PlayerActivity : ComponentActivity() {
     private fun offsetLabel(): String {
         val s = subOffset / 1000.0
         return (if (subOffset > 0) "+" else "") + String.format(Locale("sv", "SE"), "%.1f s", s)
+    }
+
+    /** Kanallistan till vänster: vad som går nu på varje kanal, OK byter. */
+    @Composable
+    private fun ChannelPanel(modifier: Modifier) {
+        BackHandler { channelPanel = false }
+        val list = channels
+        val start = list.indexOfFirst { it.url == currentUrl }.coerceAtLeast(0)
+        val state = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (start - 3).coerceAtLeast(0))
+        val first = remember { FocusRequester() }
+        LaunchedEffect(Unit) { delay(80); runCatching { first.requestFocus() } }
+        val hm = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+        Column(
+            modifier
+                .fillMaxHeight()
+                .width(520.dp)
+                .background(Color(0xF20F0E13))
+                .padding(start = 32.dp, end = 20.dp, top = 32.dp),
+        ) {
+            Text(list.firstOrNull()?.group ?: "Kanaler", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp, maxLines = 1)
+            Spacer(Modifier.height(12.dp))
+            androidx.compose.foundation.lazy.LazyColumn(
+                state = state,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                contentPadding = PaddingValues(bottom = 32.dp),
+            ) {
+                androidx.compose.foundation.lazy.itemsIndexed(list, key = { _, e -> e.url }) { i, e ->
+                    val epgNow by produceState<String?>(null, e.url) {
+                        val acc = Repo.account
+                        val id = e.xtreamId
+                        if (acc != null && id != null) {
+                            val now = System.currentTimeMillis()
+                            value = runCatching { Xtream.shortEpg(acc, id) }.getOrNull()
+                                ?.firstOrNull { it.start <= now && it.end > now }
+                                ?.let { "${hm.format(Date(it.start))}  ${it.title}" }
+                        }
+                    }
+                    var focused by remember { mutableStateOf(false) }
+                    val current = e.url == currentUrl
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .then(if (i == start) Modifier.focusRequester(first) else Modifier)
+                            .onFocusChanged { focused = it.isFocused }
+                            .background(
+                                when {
+                                    focused -> Color.White
+                                    current -> Color.White.copy(alpha = 0.12f)
+                                    else -> Color.Transparent
+                                },
+                                RoundedCornerShape(12.dp),
+                            )
+                            .clickable {
+                                channelPanel = false
+                                if (!current) loadEntry(e, resume = false)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${i + 1}", color = if (focused) Color.Black.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.5f), fontSize = 14.sp, modifier = Modifier.width(44.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(e.title, color = if (focused) Color.Black else Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            epgNow?.let {
+                                Text(it, color = if (focused) Color.Black.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.6f), fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()

@@ -231,6 +231,25 @@ object Store {
     /** En profil med egna favoriter och egen Fortsätt titta. Barnprofiler visar bara barninnehåll. */
     data class Profile(val id: String, val name: String, val kids: Boolean, val color: Int)
 
+    // ---------- Skärmtid (barnprofiler) ----------
+
+    /** Daglig gräns i minuter för en profil, 0 = ingen gräns. */
+    fun screenLimit(id: String): Int = prefs.getInt("limit:$id", 0)
+
+    fun setScreenLimit(id: String, minutes: Int) = prefs.edit().putInt("limit:$id", minutes).apply()
+
+    private fun usageKey() = "usage:$pid:" + java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.ROOT).format(java.util.Date())
+
+    fun usedTodayMs(): Long = prefs.getLong(usageKey(), 0L)
+
+    fun addUsage(ms: Long) = prefs.edit().putLong(usageKey(), usedTodayMs() + ms).apply()
+
+    /** Sant om aktiv profil har en gräns och den är nådd för idag. */
+    fun screenTimeUp(): Boolean {
+        val limit = screenLimit(pid)
+        return limit > 0 && usedTodayMs() >= limit * 60_000L
+    }
+
     /** Aktiv profil. Standardprofilen använder de gamla nycklarna, så inget behöver flyttas. */
     private var pid = DEFAULT_PROFILE
     private fun k(name: String) = if (pid == DEFAULT_PROFILE) name else "$pid:$name"

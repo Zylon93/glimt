@@ -248,6 +248,26 @@ class PlayerActivity : ComponentActivity() {
             }
         })
 
+        // Skärmtid i barnprofil: räkna uppspelad tid och stäng när dagens tid är slut
+        if (Store.profile.value.kids) {
+            if (Store.screenTimeUp()) {
+                toast("Skärmtiden är slut för idag")
+                finish()
+                return
+            }
+            lifecycleScope.launch {
+                while (true) {
+                    delay(30_000)
+                    if (player.isPlaying) Store.addUsage(30_000)
+                    if (Store.screenTimeUp()) {
+                        player.pause()
+                        toast("Skärmtiden är slut för idag")
+                        finish()
+                        break
+                    }
+                }
+            }
+        }
         setContent {
             GlimtTheme { PlayerScreen() }
         }
@@ -333,7 +353,7 @@ class PlayerActivity : ComponentActivity() {
         val seriesPref = Store.seriesPref(e)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setPreferredTextLanguage(prefs.subLang)
-            .setPreferredAudioLanguage(seriesPref?.audio)
+            .setPreferredAudioLanguage(seriesPref?.audio ?: prefs.audioLang.ifBlank { null })
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .build()

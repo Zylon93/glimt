@@ -41,7 +41,14 @@ class Prefs(context: Context) {
         get() = p.getInt("sub_bg", 1)
         set(v) { p.edit().putInt("sub_bg", v).apply() }
 
+    /** Föredraget ljudspråk när serien inte har ett eget val: "" = originalspråk. */
+    var audioLang: String
+        get() = p.getString("audio_lang", "").orEmpty()
+        set(v) { p.edit().putString("audio_lang", v).apply() }
+
     companion object {
+        val AUDIO_LANGS = listOf("" to "Original", "sv" to "Svenska", "en" to "Engelska")
+        val SCREEN_LIMITS = listOf(0, 30, 60, 90, 120, 180)
         val SUB_SIZES = listOf("Liten", "Normal", "Stor", "Extra stor")
         val SUB_SP = listOf(24f, 30f, 38f, 46f)
         val SUB_BGS = listOf("Ingen", "Halvgenomskinlig", "Svart")

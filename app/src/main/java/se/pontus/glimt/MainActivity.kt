@@ -36,6 +36,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -692,6 +694,7 @@ private fun SearchScreen(lib: Library, onOpen: (Detail) -> Unit, onPlayChannel: 
     var hits by remember { mutableStateOf<List<Hit>>(emptyList()) }
     var counts by remember { mutableStateOf(0 to 0) }
     var searching by remember { mutableStateOf(false) }
+    var fuzzy by remember { mutableStateOf(false) }
     val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
     val context = LocalContext.current
@@ -726,10 +729,23 @@ private fun SearchScreen(lib: Library, onOpen: (Detail) -> Unit, onPlayChannel: 
             val words = term.lowercase().split(' ').filter { it.isNotBlank() }
             fun matches(t: String): Boolean {
                 val l = t.lowercase()
-                return words.all { it in l }
+                // "spiderman" hittar även "Spider-Man"
+                return words.all { it in l || it in l.filter { c -> c.isLetterOrDigit() } }
             }
-            val series = lib.allSeries.filter { matches(it.name) }
-            val movies = lib.allMovies.filter { matches(it.title) }
+            var series = lib.allSeries.filter { matches(it.name) }
+            var movies = lib.allMovies.filter { matches(it.title) }
+            // Inga träffar: tillåt stavfel (ett fel i korta ord, två i långa)
+            if (series.isEmpty() && movies.isEmpty()) {
+                fun close(t: String) = words.all { w ->
+                    val max = when { w.length >= 7 -> 2; w.length >= 4 -> 1; else -> 0 }
+                    displayTitle(t).lowercase().split(' ', '-', ':', '.', '\'').any { tok -> tok.isNotEmpty() && editDistance(w, tok, max) <= max }
+                }
+                series = lib.allSeries.filter { close(it.name) }.take(60)
+                movies = lib.allMovies.filter { close(it.title) }.take(120)
+                fuzzy = series.isNotEmpty() || movies.isNotEmpty()
+            } else {
+                fuzzy = false
+            }
             // Titlar som börjar med söktermen först
             val first = words.first()
             val s = series.sortedBy { if (displayTitle(it.name).lowercase().startsWith(first)) 0 else 1 }
@@ -763,6 +779,7 @@ private fun SearchScreen(lib: Library, onOpen: (Detail) -> Unit, onPlayChannel: 
             when {
                 query.trim().length < 2 -> "Skriv minst två tecken, eller tryck Prata och säg titeln."
                 searching -> "Söker…"
+                fuzzy -> "Inga exakta träffar – visar titlar som liknar \"${query.trim()}\""
                 else -> "$movieCount filmer · $seriesCount serier"
             },
             color = Muted,
@@ -1007,12 +1024,32 @@ private fun SettingsScreen(
                     requirePin("Föräldra-PIN") { Store.setPin("") }
                 }
             }
+            // Skärmtid per barnprofil
+            var limitsVersion by remember { mutableStateOf(0) }
+            profiles.filter { it.kids }.forEach { p ->
+                val limit = remember(limitsVersion, p.id) { Store.screenLimit(p.id) }
+                Spacer(Modifier.height(10.dp))
+                NavRow(Icons.Rounded.Timer, "Skärmtid för ${p.name}", if (limit == 0) "Ingen gräns" else "$limit min per dag") {
+                    requirePin("Föräldra-PIN") {
+                        val i = Prefs.SCREEN_LIMITS.indexOf(limit)
+                        Store.setScreenLimit(p.id, Prefs.SCREEN_LIMITS[(i + 1) % Prefs.SCREEN_LIMITS.size])
+                        limitsVersion++
+                    }
+                }
+            }
         }
 
         SettingsCard("Uppspelning") {
             val autoSkip by Store.autoSkipIntro.collectAsState()
             SwitchRow("Hoppa över intro och återblick automatiskt", autoSkip) { Store.setAutoSkipIntro(!autoSkip) }
             Text("Fungerar för titlar som finns i TheIntroDB. Sovtimer finns i spelarens meny.", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            var audio by remember { mutableStateOf(prefs.audioLang) }
+            Spacer(Modifier.height(16.dp))
+            NavRow(Icons.Rounded.RecordVoiceOver, "Ljudspråk", Prefs.AUDIO_LANGS.firstOrNull { it.first == audio }?.second ?: "Original") {
+                val i = Prefs.AUDIO_LANGS.indexOfFirst { it.first == audio }
+                audio = Prefs.AUDIO_LANGS[(i + 1) % Prefs.AUDIO_LANGS.size].first
+                prefs.audioLang = audio
+            }
             var subSize by remember { mutableStateOf(prefs.subSize) }
             var subBg by remember { mutableStateOf(prefs.subBg) }
             Spacer(Modifier.height(16.dp))
@@ -1130,4 +1167,24 @@ private fun ReminderBanner(r: Store.Reminder, onWatch: () -> Unit, onDismiss: ()
             }
         }
     }
+}
+
+
+/** Levenshtein-avstånd, avbryts tidigt när det blir större än [max]. */
+internal fun editDistance(a: String, b: String, max: Int): Int {
+    if (kotlin.math.abs(a.length - b.length) > max) return max + 1
+    var prev = IntArray(b.length + 1) { it }
+    var cur = IntArray(b.length + 1)
+    for (i in 1..a.length) {
+        cur[0] = i
+        var rowMin = cur[0]
+        for (j in 1..b.length) {
+            val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+            cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if (cur[j] < rowMin) rowMin = cur[j]
+        }
+        if (rowMin > max) return max + 1
+        val t = prev; prev = cur; cur = t
+    }
+    return prev[b.length]
 }

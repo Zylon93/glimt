@@ -101,26 +101,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Store.init(this)
         val prefs = Prefs(this)
-        handleLink(intent)
         setContent {
             GlimtTheme {
                 Surface(Modifier.fillMaxSize(), color = Bg) { App(prefs) }
             }
         }
-    }
-
-    override fun onNewIntent(intent: android.content.Intent) {
-        super.onNewIntent(intent)
-        handleLink(intent)
-    }
-
-    /** glimt://play?u=… från Google TV:s Fortsätt titta: starta direkt där man var. */
-    private fun handleLink(intent: android.content.Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme != "glimt" || data.host != "play") return
-        val url = data.getQueryParameter("u") ?: return
-        val p = Store.history.value.firstOrNull { it.entry.url == url } ?: return
-        startActivity(PlayerActivity.intent(this, p.entry, resume = true))
     }
 }
 

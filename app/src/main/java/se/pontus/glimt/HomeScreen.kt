@@ -341,7 +341,17 @@ private fun Hero(featured: List<Entry>, onPlay: (Entry, Boolean) -> Unit, onOpen
             }
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                PillButton("Spela", primary = true, icon = Icons.Rounded.PlayArrow, modifier = Modifier.focusRequester(playFocus)) { onPlay(e, true) }
+                // Senast sedda först: OK direkt när appen startat fortsätter där du slutade
+                val last = Store.history.collectAsState().value.firstOrNull()
+                if (last != null) {
+                    val le = last.entry
+                    val name = displayTitle(if (le.kind == Kind.EPISODE) le.series ?: le.title else le.title).let { if (it.length > 26) it.take(25) + "…" else it }
+                    val ep = if (le.kind == Kind.EPISODE && le.season > 0) " S%02dE%02d".format(le.season, le.episode) else ""
+                    PillButton("Fortsätt $name$ep", primary = true, icon = Icons.Rounded.PlayArrow, modifier = Modifier.focusRequester(playFocus)) { onPlay(le, true) }
+                    PillButton("Spela", primary = false, icon = Icons.Rounded.PlayArrow) { onPlay(e, true) }
+                } else {
+                    PillButton("Spela", primary = true, icon = Icons.Rounded.PlayArrow, modifier = Modifier.focusRequester(playFocus)) { onPlay(e, true) }
+                }
                 PillButton("Mer info", primary = false, icon = Icons.Rounded.Info) { onOpen(Detail.Movie(e)) }
                 PillButton("Överraska mig", primary = false, icon = Icons.Rounded.Shuffle) { Current.surprise()?.let { onOpen(Detail.Movie(it)) } }
             }
